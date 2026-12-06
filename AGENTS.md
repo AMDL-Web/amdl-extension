@@ -2,7 +2,7 @@
 
 Chrome Manifest V3 extension that injects download controls directly into `https://music.apple.com`:
 - **Without wrapper configured**: downloads 256 kbps `aac-lc` directly using the user's logged-in Apple Music web session (Widevine L3 software CDM + pure-client MP4 flatten & tag).
-- **With wrapper configured** (e.g. local `http://wrapper.lan`): unlocks codec/quality selection (`alac` with max sample rate / bit depth, `aac`, `aac-binaural`, `aac-downmix`, `ec3`, `ac3`, `aac-lc` fallback) using multi-worker Rust `temari-wasm` FairPlay decryption.
+- **With wrapper configured** (e.g. local `http://wrapper.lan`): unlocks codec/quality selection (`alac` with max sample rate / bit depth, `aac`, `aac-binaural`, `aac-downmix`, `ec3`, `ac3`, `aac-lc` fallback) using compact `/key?format=aes128cbc` negotiation + native WebCrypto `SubtleCrypto` AES-128-CBC (with pure-TS x86 self-verified key extraction & fallback for legacy wrappers).
 
 Read [docs/HANDOFF.md](docs/HANDOFF.md) first before designing or writing code — it holds all verified findings, benchmarks, pitfalls, test tracks, and reference paths from the prior experiments in `/home/lyjw/Projects/apple-music-downloader`.
 

@@ -51,13 +51,13 @@ music.apple.com tab                        extension
 │  reads MusicKit tokens    │────────────▶│  router, DNR rules,  │◀──────────────│  JobQueue + Pipeline            │
 │ content/inject.ts         │◀────────────│  chrome.downloads,   │   progress    │  AppleApi / WrapperClient       │
 │  buttons, row badges      │  progress   │  token refresh relay │               │  WidevineCdm (WebCrypto)        │
-└───────────────────────────┘             └──────────────────────┘               │  FairPlayPool ─▶ N × worker     │
-        popup/ options/  ◀── runtime messages / chrome.storage ──▶                │     (temari.wasm, 109 KiB)      │
+└───────────────────────────┘             └──────────────────────┘               │  WebCryptoFairPlayDecryptor     │
+        popup/ options/  ◀── runtime messages / chrome.storage ──▶                │    (AES-128-CBC SubtleCrypto)   │
                                                                                   └─────────────────────────────────┘
 ```
 
 - **Service worker** is a thin, restart-safe router. It owns no job state: it creates the offscreen document
-  (`reasons: ["WORKERS", "BLOBS"]`), installs DNR session rules, relays progress to the originating tab, and calls
+  (`reasons: ["BLOBS"]`), installs DNR session rules, relays progress to the originating tab, and calls
   `chrome.downloads.download`.
 - **Offscreen document** owns the job queue, all network I/O, crypto and muxing. It survives SW suspension and can
   spawn classic `Worker`s. Only `chrome.runtime` messaging is available there; it never touches storage directly
@@ -100,6 +100,9 @@ which already works — verified above).
 - Concurrency: at most 2 in-flight `/key` + `/m3u8` (wrapper-lite serialises them), 4 data calls; `/key` retries after
   1 s / 2 s / 4 s on 5xx/network errors only. Template cache per key URI (LRU 64); the prefetch key
   `skd://itunes.apple.com/P000000000/s1/e1` is fetched with `adamId=0` and pinned.
+- Capability negotiation & lease rotation: `WrapperClient` probes `/status` lazily before the first `/key` request,
+  requests `/key?format=aes128cbc` (~119 B) whenever top-level `capabilities.keyFormats` (or all ready instances)
+  advertise `"aes128cbc"`, and observes top-level + per-instance `keyEpoch` values to drop cached keys on rotation.
 - Wrapper bearer token is stored in `chrome.storage.local` (never `sync`), shown masked in options.
 
 ## 4. Pipeline (per track, `src/core/pipeline.ts`)
@@ -126,7 +129,8 @@ Port of `experiments/browser/engine/engine.go` `Run`:
      `tfhd`/`trun`/`trex`, `sample_description_index` (tfhd override or trex default), and for CENC the `senc`
      IVs/subsamples plus `tenc` defaults.
    - **FairPlay**: key URI = `keys[sampleDescriptionIndex - 1]` (fallback `keys[0]` with a warning) exactly as
-     `streamDecryptToWriter`. Fragments are batched to ≥ 256 KiB jobs and sent to `FairPlayPool` (§5).
+     `streamDecryptToWriter`. Consecutive same-key samples are batched up to 4 MiB and decrypted via
+     `WebCryptoFairPlayDecryptor` (§5).
    - **Widevine CENC**: AES-128-CTR via WebCrypto (`counter = IV‖0…`, `length: 64`), subsample-aware, on the
      offscreen main thread (≈150 MB/s natively; no worker needed).
 7. **Flatten + tag** (`core/mp4/flatten.ts`, `core/mp4/tags.ts`): 1:1 TS port of `experiments/browser/m4a/`
@@ -149,25 +153,27 @@ same song downloaded via its album can still be downloaded into a playlist folde
 clicks on the same context stay de-duplicated. Job state is broadcast as
 `{jobId, songId, dedupKey, title, playlistContext?, stage, done, total, error?, notes[]}`.
 
-## 5. FairPlay: `temari-wasm` + worker pool
+## 5. FairPlay: WebCrypto `SubtleCrypto` AES-128-CBC + pure-TS x86 extraction
 
-- `crates/temari-wasm/`: thin `cdylib` over **vendored** Temari v0.5.1 core (`rounds.rs`, `rounds_gen.rs`,
-  `template.rs` copied from `~/go/pkg/mod/github.com/!world!observation!log/!temari/bindings/go@v0.5.1/crate/src`,
-  MIT notice kept in `third_party/temari/LICENSE` + file headers). `pool.rs`, `stream.rs`, `ffi.rs` are **not** used.
-  Profile: `opt-level=3, lto=true, codegen-units=1, panic="abort", strip=true`, target `wasm32-unknown-unknown`.
-- Exports (no wasm-bindgen, no JS bump allocator — upstream `bindings/wasm/temari.js` is forbidden):
-  `wasm_alloc(len) -> ptr`, `wasm_dealloc(ptr, len)`, `template_new(json_ptr, json_len) -> handle (0 = error)`,
-  `template_free(handle)`, `decrypt_samples(handle, buf_ptr, table_ptr, count) -> status` which decrypts each
-  `(offset:u32, size:u32)` sample of `buf` in place (16-byte-aligned prefix, tail untouched) through a reused scratch
-  buffer (`decrypt_region_into`, single lane).
-- Build: `scripts/build-wasm.sh` in Docker `rust:1.85-slim` (cached locally); the built `temari.wasm` (~109 KiB) is
-  committed so a JS-only build needs no Rust toolchain. Golden test: Temari vector `track_1720704575_s1`
-  (copy `internal/fairplay/testdata/track_1720704575_s1.{json,ct,pt}` with its README/MIT note).
-- `FairPlayPool`: `min(hardwareConcurrency, 8)` workers created lazily, idle-terminated after 60 s. Each worker
-  keeps `Map<keyUri, handle>`; template JSON is posted once per worker. Job = `{keyUri, buffer (Transferable copy
-  of the fragment batch's byte range), table}`; result transfers back and is copied into the track buffer. Worker
-  growth is bounded by reusing one wasm input buffer per worker (grow-only), freed on idle.
-- CSP: `"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"`.
+(Replaces the v0.1.x Rust `temari-wasm` + 8-worker pool; zero Wasm, zero Web Workers, and no `'wasm-unsafe-eval'` CSP.)
+
+- **Wire negotiation (`src/core/wrapper-client.ts`)**: `WrapperClient` checks `/status` `capabilities.keyFormats`
+  (top-level or across all ready instances) and passes `format=aes128cbc` on `/key` when supported, shrinking the
+  `/key` response from ~55.9 KB (Linux/Win) or ~219 KB (macOS) to ~119 B (`{"arch":"aes128cbc","key":"...","iv":"..."}`).
+- **Legacy wrapper compatibility (`src/core/fairplay/aes-extract.ts`, `x86-rounds.ts`)**: When connected to an older
+  `wrapper-lite` / `native-lite` returning an x86_64 white-box template (`ctx`, `state`, registers), `parseFairPlayTemplate`
+  algebraically extracts `(key, iv)` (linear maps `L`/`Linv`, Td `cin`, round-1 indices, inverted AES-128 key schedule,
+  `x86IVSlots`) and cryptographically self-verifies all 3 blocks (48 B) against the pure-TS x86 white-box before
+  discarding the ~56 KB tables and activating WebCrypto AES-128-CBC. If self-verification ever fails, it transparently
+  falls back to the pure-TS x86 evaluator.
+- **Batched unpadded WebCrypto AES-128-CBC (`src/core/fairplay.ts`)**: Consecutive same-key samples (up to 4 MiB per
+  batch, 16-byte-aligned prefixes only so unaligned tails stay untouched) are packed contiguously, terminated with one
+  synthetic 16-byte PKCS#7 padding block `AES_K(lastBlock XOR 0x10^16)` via `encrypt(iv=lastBlock, empty)`, and
+  decrypted in a single `crypto.subtle.decrypt("AES-CBC")` call (hardware AES-NI / ARMv8 Crypto, ~1.9 GB/s single-threaded).
+  For every sample after the first in a batch, its first 16-byte block is XORed with `prevSampleLastCipherBlock XOR iv`
+  to remove cross-sample CBC chaining.
+- **Key caching**: `WebCryptoFairPlayDecryptor` caches parsed/imported `CryptoKey`s in a bounded LRU (64) keyed by
+  `(keyUri, templateJson)`, so `keyEpoch` rotations can never serve a stale `CryptoKey`.
 
 ## 6. Widevine L3 (`src/core/widevine/`)
 

@@ -1,12 +1,9 @@
 #!/usr/bin/env node
-import { createWriteStream, mkdirSync, readFileSync } from "node:fs";
+import { createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { AppleApi } from "../src/core/apple-api.ts";
-import {
-  SingleThreadFairPlayDecryptor,
-  TemariWasmInstance,
-} from "../src/core/fairplay.ts";
+import { WebCryptoFairPlayDecryptor } from "../src/core/fairplay.ts";
 import { runPipeline } from "../src/core/pipeline.ts";
 import { createWidevineAacLcHandler } from "../src/core/widevine/cenc.ts";
 import {
@@ -48,9 +45,7 @@ if (!`${outDir}/`.startsWith("/tmp/")) {
 }
 mkdirSync(outDir, { recursive: true });
 
-const wasmBytes = readFileSync(path.resolve("src/wasm/temari.wasm"));
-const wasmInstance = await TemariWasmInstance.fromBytes(wasmBytes);
-const fairPlayDecryptor = new SingleThreadFairPlayDecryptor(wasmInstance);
+const fairPlayDecryptor = new WebCryptoFairPlayDecryptor();
 
 const logger = createConsoleLogger("[amdl-cli]", values.verbose);
 const appleApi = new AppleApi({

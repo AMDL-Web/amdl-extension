@@ -146,4 +146,141 @@ describe("WrapperClient", () => {
       client.lyrics("12345", { syllable: true }),
     ).rejects.toBeInstanceOf(WrapperError);
   });
+
+  it("negotiates format=aes128cbc lazily via /status and clears cache on keyEpoch rotation", async () => {
+    let statusEpoch = 1;
+    let keyFetches = 0;
+    const keyQueries: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const u = new URL(String(input));
+      if (u.pathname === "/status") {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            msg: "SUCCESS",
+            data: {
+              ready: true,
+              regions: ["cn"],
+              clientCount: 1,
+              keyEpoch: statusEpoch,
+              capabilities: { key: true, keyFormats: ["aes128cbc", "x86"] },
+              instances: [
+                {
+                  id: "acc-1",
+                  region: "cn",
+                  name: "cn@example.com",
+                  ready: true,
+                  keyEpoch: statusEpoch,
+                  capabilities: { key: true, keyFormats: ["aes128cbc", "x86"] },
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.pathname === "/key") {
+        keyFetches++;
+        keyQueries.push(u.searchParams.get("format") ?? "");
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            msg: "OK",
+            data: {
+              arch: "aes128cbc",
+              key: "AAAAAAAAAAAAAAAAAAAAAA",
+              iv: "BBBBBBBBBBBBBBBBBBBBBB",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ code: 404, msg: "not found" }), {
+        status: 200,
+      });
+    };
+
+    const client = new WrapperClient({
+      address: "wrapper.lan",
+      fetchImpl: fakeFetch,
+    });
+
+    // Without calling status() explicitly first, getKeyTemplate lazily probes /status.
+    const k1 = await client.getKeyTemplate("0", PREFETCH_KEY);
+    expect(client.supportsCompactKey()).toBe(true);
+    expect(keyQueries).toEqual(["aes128cbc"]);
+    expect(JSON.parse(k1)).toEqual({
+      arch: "aes128cbc",
+      key: "AAAAAAAAAAAAAAAAAAAAAA",
+      iv: "BBBBBBBBBBBBBBBBBBBBBB",
+    });
+
+    // Cached while keyEpoch stays at 1.
+    await client.getKeyTemplate("0", PREFETCH_KEY);
+    expect(keyFetches).toBe(1);
+
+    // Same keyEpoch on status() preserves cache.
+    await client.status();
+    await client.getKeyTemplate("0", PREFETCH_KEY);
+    expect(keyFetches).toBe(1);
+
+    // Bumping keyEpoch invalidates pinned prefetch + LRU cache.
+    statusEpoch = 2;
+    await client.status();
+    await client.getKeyTemplate("0", PREFETCH_KEY);
+    expect(keyFetches).toBe(2);
+  });
+
+  it("enables compact key from per-instance capabilities only when all ready instances support aes128cbc", async () => {
+    let secondSupportsCompact = false;
+    const fakeFetch: typeof fetch = async (input) => {
+      const u = new URL(String(input));
+      if (u.pathname === "/status") {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            msg: "SUCCESS",
+            data: {
+              ready: true,
+              regions: ["cn", "jp"],
+              instances: [
+                {
+                  id: "acc-1",
+                  region: "cn",
+                  name: "cn",
+                  ready: true,
+                  capabilities: { key: true, keyFormats: ["aes128cbc", "x86"] },
+                },
+                {
+                  id: "acc-2",
+                  region: "jp",
+                  name: "jp",
+                  ready: true,
+                  capabilities: secondSupportsCompact
+                    ? { key: true, keyFormats: ["aes128cbc"] }
+                    : { key: true, keyFormats: ["x86"] },
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ code: 404, msg: "not found" }), {
+        status: 200,
+      });
+    };
+
+    const client = new WrapperClient({
+      address: "wrapper.lan",
+      fetchImpl: fakeFetch,
+    });
+    await client.status();
+    expect(client.supportsCompactKey()).toBe(false);
+
+    secondSupportsCompact = true;
+    await client.status();
+    expect(client.supportsCompactKey()).toBe(true);
+  });
 });
