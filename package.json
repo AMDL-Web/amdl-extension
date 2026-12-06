@@ -6,7 +6,6 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build:wasm": "bash scripts/build-wasm.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "cli": "node scripts/cli.ts",

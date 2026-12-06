@@ -40,7 +40,7 @@ jobs:
             echo
             echo '| File | Bytes |'
             echo '| --- | ---: |'
-            (cd dist && find . -type f \( -name '*.js' -o -name '*.wasm' \) -printf '%P\t%s\n' | sort) \
+            (cd dist && find . -type f -name '*.js' -printf '%P\t%s\n' | sort) \
               | while IFS=$'\t' read -r f s; do echo "| \`$f\` | $s |"; done
             echo "| **dist/ total** | $(du -sb dist | cut -f1) |"
             echo "| **release zip** | $(stat -c %s release/*.zip) |"
@@ -51,41 +51,3 @@ jobs:
           name: amdl-extension-${{ github.sha }}
           path: dist/
           if-no-files-found: error
-
-  wasm:
-    name: Rebuild temari.wasm from source
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: '1.85'
-          targets: wasm32-unknown-unknown
-
-      - name: Build crates/temari-wasm
-        working-directory: crates/temari-wasm
-        run: cargo build --release --locked --target wasm32-unknown-unknown
-
-      - name: Check the committed binary is reproducible
-        run: |
-          built=crates/temari-wasm/target/wasm32-unknown-unknown/release/temari_wasm.wasm
-          ls -l "$built" src/wasm/temari.wasm
-          if ! cmp -s "$built" src/wasm/temari.wasm; then
-            echo "::error file=src/wasm/temari.wasm::Committed temari.wasm does not match the Rust 1.85 source build; run pnpm build:wasm and commit the result."
-            exit 1
-          fi
-          echo "temari.wasm is byte-identical to the Rust 1.85 source build." >> "$GITHUB_STEP_SUMMARY"
-          cp "$built" src/wasm/temari.wasm
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Golden FairPlay vector against the rebuilt wasm
-        run: pnpm exec vitest run tests/temari-wasm.test.ts

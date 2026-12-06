@@ -9,6 +9,7 @@ import {
 import { downloadMedia, downloadText } from "./download.ts";
 import {
   type FairPlayDecryptor,
+  WebCryptoFairPlayDecryptor,
   decryptFairPlayInPlace,
 } from "./fairplay.ts";
 import {
@@ -651,9 +652,8 @@ export async function runPipeline(
     };
   } else {
     if (!opts.wrapper) throw new Error("wrapper client is required for FairPlay");
-    if (!opts.fairPlayDecryptor) {
-      throw new Error("FairPlay decryptor is not configured");
-    }
+    const fairPlayDecryptor =
+      opts.fairPlayDecryptor ?? new WebCryptoFairPlayDecryptor();
     const info = enhancedInfo!;
     const wrapper = opts.wrapper;
 
@@ -706,7 +706,7 @@ export async function runPipeline(
         if (cached) return cached;
         return wrapper.getKeyTemplate(song.id, keyUri, signal);
       },
-      opts.fairPlayDecryptor,
+      fairPlayDecryptor,
       {
         signal,
         logger,

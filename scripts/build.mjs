@@ -26,7 +26,6 @@ const common = {
 const entries = [
   { in: "src/background/sw.ts", out: "background/sw", format: "esm" },
   { in: "src/offscreen/offscreen.ts", out: "offscreen/offscreen", format: "esm" },
-  { in: "src/offscreen/fairplay-worker.ts", out: "offscreen/fairplay-worker", format: "iife" },
   { in: "src/content/main-world.ts", out: "content/main-world", format: "iife" },
   { in: "src/content/inject.ts", out: "content/inject", format: "iife" },
   { in: "src/popup/popup.ts", out: "popup/popup", format: "esm" },
@@ -53,7 +52,6 @@ const staticCopies = [
   ["src/popup/popup.css", "popup/popup.css"],
   ["src/options/options.html", "options/options.html"],
   ["src/options/options.css", "options/options.css"],
-  ["src/wasm/temari.wasm", "temari.wasm"],
   ["src/icons", "icons"],
   ["src/_locales", "_locales"],
 ];

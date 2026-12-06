@@ -2,6 +2,7 @@ import {
   AppleApi,
   type LibraryLockupRecord,
 } from "../core/apple-api.ts";
+import { WebCryptoFairPlayDecryptor } from "../core/fairplay.ts";
 import {
   type PlaylistContext,
   buildJobDedupKey,
@@ -26,7 +27,6 @@ import {
   type ExtensionSettings,
   sanitizeSettings,
 } from "../shared/settings.ts";
-import { FairPlayWorkerPool } from "./fairplay-pool.ts";
 
 const logger = createConsoleLogger("[amdl-offscreen]");
 
@@ -45,10 +45,7 @@ const libraryLockupCache = new Map<
   { items: LibraryLockupRecord[]; expiresAt: number }
 >();
 
-const fairPlayPool = new FairPlayWorkerPool({
-  workerUrl: chrome.runtime.getURL("offscreen/fairplay-worker.js"),
-  wasmUrl: chrome.runtime.getURL("temari.wasm"),
-});
+const fairPlayDecryptor = new WebCryptoFairPlayDecryptor();
 
 const aacLcHandler = createWidevineAacLcHandler();
 
@@ -282,7 +279,7 @@ async function runJob(job: InternalJob): Promise<void> {
       playlistContext: job.snapshot.playlistContext,
       appleApi,
       wrapper,
-      fairPlayDecryptor: fairPlayPool,
+      fairPlayDecryptor,
       aacLcDecryptor: aacLcHandler,
       logger,
       signal: job.controller.signal,

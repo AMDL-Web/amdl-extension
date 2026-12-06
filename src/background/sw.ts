@@ -63,12 +63,9 @@ async function ensureOffscreen(): Promise<void> {
     offscreenCreating = chrome.offscreen
       .createDocument({
         url: "offscreen/offscreen.html",
-        reasons: [
-          chrome.offscreen.Reason.WORKERS,
-          chrome.offscreen.Reason.BLOBS,
-        ],
+        reasons: [chrome.offscreen.Reason.BLOBS],
         justification:
-          "Run FairPlay WebAssembly worker pool, Widevine CDM, and audio Blob assembly.",
+          "Run WebCrypto FairPlay/Widevine decryption and audio Blob assembly.",
       })
       .finally(() => {
         offscreenCreating = null;

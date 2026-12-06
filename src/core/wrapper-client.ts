@@ -1,11 +1,19 @@
 import { PREFETCH_KEY } from "./hls.ts";
 
+export interface WrapperCapabilities {
+  key?: boolean;
+  decryptSample?: boolean;
+  keyFormats?: string[];
+}
+
 export interface WrapperInstance {
   id: string;
   region: string;
   name: string;
   ready: boolean;
   degraded?: boolean;
+  keyEpoch?: number;
+  capabilities?: WrapperCapabilities;
 }
 
 export interface WrapperStatus {
@@ -14,6 +22,8 @@ export interface WrapperStatus {
   regions: string[];
   loginSupported: boolean;
   instances: WrapperInstance[];
+  capabilities?: WrapperCapabilities;
+  keyEpoch?: number;
 }
 
 export interface WrapperLyricsOptions {
@@ -118,6 +128,38 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function isValidKeyTemplateData(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const d = data as Record<string, unknown>;
+  if (
+    d.arch === "aes128cbc" &&
+    typeof d.key === "string" &&
+    typeof d.iv === "string"
+  ) {
+    return true;
+  }
+  if (typeof d.aesKey === "string" && typeof d.aesIv === "string") {
+    return true;
+  }
+  if (typeof d.ctx === "string" && typeof d.state === "string") {
+    return true;
+  }
+  if (
+    d.arch === "arm64" &&
+    typeof d.ctx === "string" &&
+    typeof d.frame === "string"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasCompactKeyFormat(caps?: WrapperCapabilities): boolean {
+  return (
+    Array.isArray(caps?.keyFormats) && caps.keyFormats.includes("aes128cbc")
+  );
+}
+
 const KEY_RETRY_DELAYS_MS = [1000, 2000, 4000];
 const TEMPLATE_CACHE_LIMIT = 64;
 
@@ -126,6 +168,15 @@ export interface WrapperClientOptions {
   token?: string;
   timeoutMs?: number;
   fetchImpl?: typeof globalThis.fetch;
+}
+
+interface RawStatusData {
+  regions?: string[];
+  clientCount?: number;
+  ready?: boolean;
+  instances?: WrapperInstance[];
+  capabilities?: WrapperCapabilities;
+  keyEpoch?: number;
 }
 
 export class WrapperClient {
@@ -138,8 +189,16 @@ export class WrapperClient {
   private readonly manifestLimit = new Semaphore(1);
   private readonly dataLimit = new Semaphore(4);
 
-  // LRU cache of raw FairPlay template JSON strings keyed by key URI.
+  // Capability negotiation & keyEpoch rotation state (mirrors amcore-go/wrapper).
+  private compactKey = false;
+  private capabilitiesProbed = false;
+  private probePromise: Promise<void> | null = null;
+  private lastKeyEpoch = 0;
+  private readonly instanceEpochs = new Map<string, number>();
+
+  // LRU cache of raw FairPlay key/template JSON strings keyed by key URI.
   // Insertion order in Map acts as LRU (oldest first); PREFETCH_KEY is pinned separately.
+  private cacheGeneration = 0;
   private pinnedPrefetchJson: string | null = null;
   private readonly templateLru = new Map<string, string>();
   private readonly inFlightTemplates = new Map<string, Promise<string>>();
@@ -164,6 +223,108 @@ export class WrapperClient {
     this.token = (opts.token ?? "").trim();
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /**
+   * Reports whether the wrapper advertised `"aes128cbc"` in
+   * `/status` `capabilities.keyFormats` so `/key` requests ask for the compact
+   * 119-byte AES-128-CBC payload.
+   */
+  supportsCompactKey(): boolean {
+    return this.compactKey;
+  }
+
+  /**
+   * Drops all cached in-memory FairPlay keys/templates (including the pinned
+   * prefetch key). In-flight fetches started earlier will not repopulate the
+   * cleared cache when they resolve.
+   */
+  clearTemplates(): void {
+    this.cacheGeneration++;
+    this.pinnedPrefetchJson = null;
+    this.templateLru.clear();
+    this.inFlightTemplates.clear();
+  }
+
+  private recordStatusCapabilities(data: RawStatusData | null): void {
+    if (!data) return;
+    if (data.capabilities) {
+      this.compactKey = hasCompactKeyFormat(data.capabilities);
+      this.capabilitiesProbed = true;
+      return;
+    }
+    if (Array.isArray(data.instances)) {
+      let readyWithCaps = 0;
+      let allCompact = true;
+      for (const inst of data.instances) {
+        if (!inst?.ready) continue;
+        if (!hasCompactKeyFormat(inst.capabilities)) {
+          allCompact = false;
+          break;
+        }
+        readyWithCaps++;
+      }
+      if (readyWithCaps > 0) {
+        this.compactKey = allCompact;
+        this.capabilitiesProbed = true;
+        return;
+      }
+    }
+    if (data.ready !== false) {
+      this.compactKey = false;
+      this.capabilitiesProbed = true;
+    }
+  }
+
+  private observeKeyEpochs(data: RawStatusData | null): void {
+    if (!data) return;
+    let changed = false;
+    if (typeof data.keyEpoch === "number" && data.keyEpoch > 0) {
+      if (this.lastKeyEpoch > 0 && this.lastKeyEpoch !== data.keyEpoch) {
+        changed = true;
+      }
+      this.lastKeyEpoch = data.keyEpoch;
+    }
+    if (Array.isArray(data.instances)) {
+      const seen = new Set<string>();
+      for (const inst of data.instances) {
+        if (!inst?.id) continue;
+        seen.add(inst.id);
+        if (typeof inst.keyEpoch !== "number" || inst.keyEpoch <= 0) continue;
+        const prev = this.instanceEpochs.get(inst.id) ?? 0;
+        if (prev > 0 && prev !== inst.keyEpoch) {
+          changed = true;
+        }
+        this.instanceEpochs.set(inst.id, inst.keyEpoch);
+      }
+      for (const id of this.instanceEpochs.keys()) {
+        if (!seen.has(id)) {
+          this.instanceEpochs.delete(id);
+        }
+      }
+    }
+    if (changed) {
+      this.clearTemplates();
+    }
+  }
+
+  private async ensureCapabilitiesProbed(signal?: AbortSignal): Promise<void> {
+    if (this.capabilitiesProbed) return;
+    if (!this.probePromise) {
+      this.probePromise = (async () => {
+        try {
+          await this.status(signal);
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          if (err instanceof WrapperError && err.clientFault) {
+            this.capabilitiesProbed = true;
+          }
+        }
+      })().finally(() => {
+        this.probePromise = null;
+      });
+    }
+    await this.probePromise;
   }
 
   private async call(
@@ -246,12 +407,15 @@ export class WrapperClient {
   }
 
   async status(signal?: AbortSignal): Promise<WrapperStatus> {
-    const data = (await this.call("GET", "/status", undefined, undefined, signal)) as {
-      regions?: string[];
-      clientCount?: number;
-      ready?: boolean;
-      instances?: WrapperInstance[];
-    } | null;
+    const data = (await this.call(
+      "GET",
+      "/status",
+      undefined,
+      undefined,
+      signal,
+    )) as RawStatusData | null;
+    this.recordStatusCapabilities(data);
+    this.observeKeyEpochs(data);
     const regions = Array.isArray(data?.regions) ? data.regions : [];
     const instances = Array.isArray(data?.instances)
       ? data.instances.filter((i) => Boolean(i?.id))
@@ -262,6 +426,8 @@ export class WrapperClient {
       regions,
       loginSupported: data?.clientCount !== undefined,
       instances,
+      capabilities: data?.capabilities,
+      keyEpoch: data?.keyEpoch,
     };
   }
 
@@ -353,7 +519,8 @@ export class WrapperClient {
   }
 
   /**
-   * Fetch (or return cached) FairPlay key template JSON string for `keyUri`.
+   * Fetch (or return cached) FairPlay key/template JSON string for `keyUri`.
+   * Automatically negotiates `?format=aes128cbc` when `/status` advertises it.
    * Pinned prefetch key is always requested with `adamId = "0"`.
    * Retries up to 3 times (1s / 2s / 4s) on 5xx or network errors.
    */
@@ -382,16 +549,19 @@ export class WrapperClient {
     }
 
     const reqAdamId = pinned ? "0" : adamId;
+    const gen = this.cacheGeneration;
     const p = this.fetchKeyTemplateWithRetry(reqAdamId, keyUri, signal).then(
       (json) => {
-        if (pinned) {
-          this.pinnedPrefetchJson = json;
-        } else {
-          this.templateLru.set(keyUri, json);
-          while (this.templateLru.size > TEMPLATE_CACHE_LIMIT) {
-            const oldest = this.templateLru.keys().next().value;
-            if (oldest !== undefined) this.templateLru.delete(oldest);
-            else break;
+        if (this.cacheGeneration === gen) {
+          if (pinned) {
+            this.pinnedPrefetchJson = json;
+          } else {
+            this.templateLru.set(keyUri, json);
+            while (this.templateLru.size > TEMPLATE_CACHE_LIMIT) {
+              const oldest = this.templateLru.keys().next().value;
+              if (oldest !== undefined) this.templateLru.delete(oldest);
+              else break;
+            }
           }
         }
         return json;
@@ -435,27 +605,22 @@ export class WrapperClient {
     keyUri: string,
     signal?: AbortSignal,
   ): Promise<string> {
+    await this.ensureCapabilitiesProbed(signal);
+
     for (let attempt = 0; ; attempt++) {
       try {
         const rel = await this.playbackLimit.acquire(signal);
         let data: unknown;
         try {
-          data = await this.call(
-            "GET",
-            "/key",
-            { adamId, uri: keyUri },
-            undefined,
-            signal,
-          );
+          const query: Record<string, string> = { adamId, uri: keyUri };
+          if (this.compactKey) {
+            query.format = "aes128cbc";
+          }
+          data = await this.call("GET", "/key", query, undefined, signal);
         } finally {
           rel();
         }
-        if (
-          !data ||
-          typeof data !== "object" ||
-          typeof (data as Record<string, unknown>).ctx !== "string" ||
-          typeof (data as Record<string, unknown>).state !== "string"
-        ) {
+        if (!isValidKeyTemplateData(data)) {
           throw new Error("wrapper /key returned incomplete template data");
         }
         return JSON.stringify(data);
