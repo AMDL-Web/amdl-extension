@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/AMDL-Web/amdl-extension/compare/v0.1.1...v0.1.2) (2026-12-06)
+
+
+### Performance
+
+* **fairplay:** replace temari-wasm worker pool with WebCrypto AES-128-CBC and compact /key negotiation ([#4](https://github.com/AMDL-Web/amdl-extension/issues/4)) ([2b76510](https://github.com/AMDL-Web/amdl-extension/commit/2b76510f35daf0416ffd6b150453e0c742863774))
+
 ## [0.1.1](https://github.com/AMDL-Web/amdl-extension/compare/v0.1.0...v0.1.1) (2026-11-27)
 
 
