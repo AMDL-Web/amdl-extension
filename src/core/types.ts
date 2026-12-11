@@ -34,6 +34,7 @@ export interface Song {
   id: string;
   name: string;
   artistName: string;
+  artists?: string[];
   albumName: string;
   composerName: string;
   genreNames: string[];
@@ -53,6 +54,7 @@ export interface Song {
   enhancedHls: string;
   albumId: string;
   albumArtist: string;
+  albumArtists?: string[];
   albumArtistId: string;
   albumRelease: string;
   copyright: string;
@@ -63,6 +65,7 @@ export interface Song {
   hiResLossless: boolean;
   audioTraits: string[];
   url: string;
+  isCompilation?: boolean;
 }
 
 export interface Collection {
@@ -70,6 +73,7 @@ export interface Collection {
   type: "album" | "playlist" | "station";
   name: string;
   artist: string;
+  artists?: string[];
   artworkUrl: string;
   artistId: string;
   artistArtworkUrl: string;
@@ -78,6 +82,7 @@ export interface Collection {
   genreNames: string[];
   contentRating: string;
   appleDigitalMaster: boolean;
+  isCompilation?: boolean;
   url: string;
   trackCount: number;
   audioTraits: string[];

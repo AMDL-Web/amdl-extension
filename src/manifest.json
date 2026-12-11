@@ -30,16 +30,8 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://music.apple.com/*",
-    "https://amp-api.music.apple.com/*",
-    "https://play.music.apple.com/*",
-    "https://play.itunes.apple.com/*",
-    "https://*.itunes.apple.com/*",
+    "https://*.apple.com/*",
     "https://*.mzstatic.com/*"
-  ],
-  "optional_host_permissions": [
-    "http://*/*",
-    "https://*/*"
   ],
   "background": {
     "service_worker": "background/sw.js",

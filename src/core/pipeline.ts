@@ -9,6 +9,7 @@ import {
 import { downloadMedia, downloadText } from "./download.ts";
 import {
   type FairPlayDecryptor,
+  type FairPlayKeyMaterial,
   WebCryptoFairPlayDecryptor,
   decryptFairPlayInPlace,
 } from "./fairplay.ts";
@@ -23,13 +24,12 @@ import {
   selectVariant,
 } from "./hls.ts";
 import { lyricsLrc } from "./lyrics.ts";
-import { flattenToParts } from "./mp4/flatten.ts";
+import { muxDecryptedFmp4ToM4a } from "./mp4/amcore-mux.ts";
 import {
   type ParsedFragmentedMp4,
   parseFragmentedMp4,
   readSampleRateFromMp4,
 } from "./mp4/fragments.ts";
-import { buildTags } from "./mp4/tags.ts";
 import {
   DEFAULT_PLAYLIST_FILENAME_TEMPLATE,
   type PlaylistContext,
@@ -37,6 +37,7 @@ import {
   defaultTrackFileName,
   formatDownloadPath,
 } from "./naming.ts";
+import type { NativeProvider } from "./native-service.ts";
 import {
   type Codec,
   type CoverFormat,
@@ -50,7 +51,6 @@ import {
   noopLogger,
 } from "./types.ts";
 import { parseSongRef } from "./url.ts";
-import { WrapperClient, WrapperError } from "./wrapper-client.ts";
 
 const WEB_ALAC_MAX_SAMPLE_RATE = 48000;
 const AAC_LC_BANDWIDTH = 256000;
@@ -61,7 +61,7 @@ export interface AacLcDecryptHandler {
     media: AacLcMedia;
     mediaUserToken?: string;
     appleApi: AppleApi;
-    wrapper?: WrapperClient;
+    getFallbackMediaUserToken?: () => Promise<string | null>;
     logger: Logger;
     signal?: AbortSignal;
   }): Promise<Uint8Array>;
@@ -95,7 +95,8 @@ export interface PipelineOptions {
   downloadConcurrency?: number;
   signal?: AbortSignal;
   appleApi: AppleApi;
-  wrapper?: WrapperClient;
+  /** Signed-in native Apple Music provider (`amcore-hiro-ts`). When absent or signed out, zero-config AAC-LC is used. */
+  nativeProvider?: NativeProvider;
   fairPlayDecryptor?: FairPlayDecryptor;
   aacLcDecryptor?: AacLcDecryptHandler;
   fetchImpl?: typeof globalThis.fetch;
@@ -116,10 +117,6 @@ function trackCoverUrls(song: Song): string[] {
   if (song.artworkUrl) return [song.artworkUrl];
   if (song.albumArtworkUrl) return [song.albumArtworkUrl];
   return [];
-}
-
-function isWrapperLyricsNotFound(err: unknown): boolean {
-  return err instanceof WrapperError && err.code === 404;
 }
 
 async function resolveSong(
@@ -185,31 +182,42 @@ async function extractEnhancedMedia(
 
 async function selectEnhancedStream(
   song: Song,
+  storefront: string,
   codec: Exclude<Codec, "aac-lc">,
   maxSampleRate: number,
   maxBitDepth: number,
-  wrapper: WrapperClient,
+  nativeProvider: NativeProvider,
   logger: Logger,
   fetchOpts: { signal?: AbortSignal; fetchImpl?: typeof globalThis.fetch },
-): Promise<{ info: SelectedMediaInfo; source: "device" | "catalog" }> {
+): Promise<{
+  info: SelectedMediaInfo;
+  source: "device" | "catalog";
+  fpsCertUrl?: string;
+}> {
   let master = song.enhancedHls;
   let source: "device" | "catalog" = "catalog";
+  let fpsCertUrl: string | undefined;
 
-  if (wantsDeviceManifest(song, codec, maxSampleRate)) {
+  if (wantsDeviceManifest(song, codec, maxSampleRate) || !master) {
     try {
-      const m3u8 = await wrapper.m3u8(song.id, fetchOpts.signal);
-      if (m3u8) {
-        master = m3u8;
+      const disp = await nativeProvider.dispatch(
+        song.id,
+        storefront,
+        fetchOpts.signal,
+      );
+      if (disp.masterUrl) {
+        master = disp.masterUrl;
+        fpsCertUrl = disp.fpsCertUrl || undefined;
         source = "device";
       } else {
-        logger.warn("device /m3u8 returned empty manifest; using web manifest", {
+        logger.warn("native dispatch returned empty manifest; using web manifest", {
           songId: song.id,
         });
       }
     } catch (err) {
       if (fetchOpts.signal?.aborted) throw err;
       logger.warn(
-        "device manifest unavailable; using web manifest (may lack hi-res)",
+        "native device manifest unavailable; using web manifest (may lack hi-res)",
         { songId: song.id, error: String(err) },
       );
     }
@@ -227,7 +235,7 @@ async function selectEnhancedStream(
       maxBitDepth,
       fetchOpts,
     );
-    return { info, source };
+    return { info, source, fpsCertUrl };
   } catch (err) {
     if (
       source === "device" &&
@@ -246,7 +254,7 @@ async function selectEnhancedStream(
         maxBitDepth,
         fetchOpts,
       );
-      return { info, source: "catalog" };
+      return { info, source: "catalog", fpsCertUrl };
     }
     throw err;
   }
@@ -256,13 +264,13 @@ async function resolveAacLcStream(args: {
   songId: string;
   mediaUserToken?: string;
   appleApi: AppleApi;
-  wrapper?: WrapperClient;
+  getFallbackMediaUserToken?: () => Promise<string | null>;
   logger: Logger;
   signal?: AbortSignal;
   fetchImpl?: typeof globalThis.fetch;
-}): Promise<{ media: AacLcMedia; source: "webplayback" | "wrapper" }> {
+}): Promise<{ media: AacLcMedia; source: "webplayback" | "native" }> {
   let playlistUrl = "";
-  let source: "webplayback" | "wrapper" = "wrapper";
+  let source: "webplayback" | "native" = "webplayback";
   const token = (args.mediaUserToken ?? "").trim();
 
   if (token) {
@@ -274,9 +282,9 @@ async function resolveAacLcStream(args: {
       );
       source = "webplayback";
     } catch (err) {
-      if (isUserTokenRejected(err) && args.wrapper) {
+      if (isUserTokenRejected(err) && args.getFallbackMediaUserToken) {
         args.logger.warn(
-          "media-user-token rejected by webPlayback; falling back to wrapper",
+          "web media-user-token rejected by webPlayback; falling back to native account token",
           { songId: args.songId },
         );
       } else {
@@ -285,14 +293,22 @@ async function resolveAacLcStream(args: {
     }
   }
 
-  if (!playlistUrl) {
-    if (!args.wrapper) {
-      throw new Error(
-        "Sign in to Apple Music (or configure a wrapper) to download AAC-LC.",
+  if (!playlistUrl && args.getFallbackMediaUserToken) {
+    const nativeTok = (await args.getFallbackMediaUserToken())?.trim() ?? "";
+    if (nativeTok) {
+      playlistUrl = await args.appleApi.webPlayback(
+        nativeTok,
+        args.songId,
+        args.signal,
       );
+      source = "native";
     }
-    playlistUrl = await args.wrapper.webPlayback(args.songId, args.signal);
-    source = "wrapper";
+  }
+
+  if (!playlistUrl) {
+    throw new Error(
+      "Sign in to Apple Music on music.apple.com (or in AMDL Settings) to download AAC-LC.",
+    );
   }
 
   const body = await downloadText(playlistUrl, {
@@ -303,6 +319,33 @@ async function resolveAacLcStream(args: {
   return { media, source };
 }
 
+async function fetchLyricsWithToken(
+  appleApi: AppleApi,
+  token: string,
+  songId: string,
+  language: string | undefined,
+  signal?: AbortSignal,
+): Promise<{ doc: string; err: unknown; rejected: boolean }> {
+  try {
+    const sf = await appleApi.accountStorefront(token, signal);
+    try {
+      const doc = await appleApi.songLyrics(token, sf, songId, language, signal);
+      return { doc, err: null, rejected: false };
+    } catch (lErr) {
+      if (isUserTokenRejected(lErr)) {
+        return { doc: "", err: null, rejected: true };
+      }
+      if (isAppleNotFound(lErr) || lErr === ERR_NO_LYRICS) {
+        return { doc: "", err: null, rejected: false };
+      }
+      return { doc: "", err: lErr, rejected: false };
+    }
+  } catch (sfErr) {
+    if (signal?.aborted) return { doc: "", err: sfErr, rejected: false };
+    return { doc: "", err: null, rejected: isUserTokenRejected(sfErr) };
+  }
+}
+
 async function fetchLyricsTask(args: {
   songId: string;
   language?: string;
@@ -310,71 +353,40 @@ async function fetchLyricsTask(args: {
   lyricsTiming: LyricsTiming;
   lyricsExtras: LyricsExtra[];
   appleApi: AppleApi;
-  wrapper?: WrapperClient;
+  getFallbackMediaUserToken?: () => Promise<string | null>;
   signal?: AbortSignal;
 }): Promise<{ lrc: string; note: string }> {
   let doc = "";
   let err: unknown = null;
-  const token = (args.mediaUserToken ?? "").trim();
+  const webToken = (args.mediaUserToken ?? "").trim();
 
-  if (token) {
-    try {
-      const sf = await args.appleApi.accountStorefront(token, args.signal);
-      try {
-        doc = await args.appleApi.songLyrics(
-          token,
-          sf,
-          args.songId,
-          args.language,
-          args.signal,
-        );
-      } catch (lErr) {
-        if (
-          !isAppleNotFound(lErr) &&
-          lErr !== ERR_NO_LYRICS &&
-          !isUserTokenRejected(lErr)
-        ) {
-          err = lErr;
-        }
-      }
-    } catch (sfErr) {
-      if (args.signal?.aborted) err = sfErr;
-    }
+  if (webToken) {
+    const res = await fetchLyricsWithToken(
+      args.appleApi,
+      webToken,
+      args.songId,
+      args.language,
+      args.signal,
+    );
+    doc = res.doc;
+    err = res.err;
   }
 
-  if (!doc && !err) {
-    if (!args.wrapper) {
-      return {
-        lrc: "",
-        note: "no lyrics found via media-user-token (no wrapper configured)",
-      };
-    }
-    try {
-      doc = await args.wrapper.lyrics(
+  if (!doc && !err && args.getFallbackMediaUserToken) {
+    const nativeTok = (await args.getFallbackMediaUserToken())?.trim() ?? "";
+    if (nativeTok && nativeTok !== webToken) {
+      const res = await fetchLyricsWithToken(
+        args.appleApi,
+        nativeTok,
         args.songId,
-        { language: args.language, syllable: true },
+        args.language,
         args.signal,
       );
-    } catch (wErr) {
-      if (isWrapperLyricsNotFound(wErr)) {
-        try {
-          doc = await args.wrapper.lyrics(
-            args.songId,
-            { language: args.language, syllable: false },
-            args.signal,
-          );
-        } catch (wErr2) {
-          err = wErr2;
-        }
-      } else {
-        err = wErr;
-      }
+      doc = res.doc;
+      err = res.err;
     }
   }
 
-  if (isWrapperLyricsNotFound(err)) {
-    return { lrc: "", note: "the wrapper found no lyrics for this track" };
-  }
   if (err) {
     return {
       lrc: "",
@@ -382,7 +394,7 @@ async function fetchLyricsTask(args: {
     };
   }
   if (!doc) {
-    return { lrc: "", note: "lyrics fetch returned an empty document" };
+    return { lrc: "", note: "no lyrics found for this track" };
   }
 
   try {
@@ -426,17 +438,22 @@ export async function runPipeline(
     opts.onProgress?.({ stage, message, done, total });
   };
 
-  // Mode check (DESIGN §4.2): no wrapper forces aac-lc (and requires mediaUserToken).
-  let requestedCodec: Codec = opts.wrapper ? (opts.codec ?? "alac") : "aac-lc";
+  const native = opts.nativeProvider?.hasAccount()
+    ? opts.nativeProvider
+    : undefined;
+
+  // Mode check: without a signed-in native account, zero-config mode forces aac-lc
+  // using the logged-in music.apple.com web session.
+  const requestedCodec: Codec = native ? (opts.codec ?? "alac") : "aac-lc";
   if (
     requestedCodec !== "aac-lc" &&
     !Object.prototype.hasOwnProperty.call(CODEC_PATTERNS, requestedCodec)
   ) {
     throw new Error(`unknown codec "${requestedCodec}"`);
   }
-  if (!opts.wrapper && !(opts.mediaUserToken ?? "").trim()) {
+  if (!native && !(opts.mediaUserToken ?? "").trim()) {
     throw new Error(
-      "Not signed in to Apple Music and no wrapper configured. Sign in on music.apple.com or configure a wrapper in Options.",
+      "Not signed in to Apple Music. Sign in on music.apple.com for zero-config AAC-LC, or sign in with your Apple ID in AMDL Settings for Lossless / Dolby Atmos.",
     );
   }
 
@@ -467,6 +484,16 @@ export async function runPipeline(
   );
   timings.resolve = Math.round(performance.now() - t0);
 
+  let nativeMutPromise: Promise<string | null> | null = null;
+  const getFallbackMediaUserToken = native
+    ? () => {
+        if (!nativeMutPromise) {
+          nativeMutPromise = native.getMediaUserToken(storefront, signal);
+        }
+        return nativeMutPromise;
+      }
+    : undefined;
+
   // Start lyrics + cover in parallel with manifest & media download.
   let lyricsPromise: Promise<{ lrc: string; note: string }> = Promise.resolve({
     lrc: "",
@@ -482,7 +509,7 @@ export async function runPipeline(
         lyricsTiming,
         lyricsExtras,
         appleApi: opts.appleApi,
-        wrapper: opts.wrapper,
+        getFallbackMediaUserToken,
         signal,
       }).then((r) => {
         timings.lyrics = Math.round(performance.now() - lt0);
@@ -517,8 +544,9 @@ export async function runPipeline(
   let activeCodec: Codec = requestedCodec;
   let enhancedInfo: SelectedMediaInfo | null = null;
   let enhancedSource: "device" | "catalog" = "catalog";
+  let fpsCertUrl: string | undefined;
   let aacLcMedia: AacLcMedia | null = null;
-  let aacLcSource: "webplayback" | "wrapper" = "wrapper";
+  let aacLcSource: "webplayback" | "native" = "webplayback";
 
   if (activeCodec !== "aac-lc") {
     const tryOrder: Codec[] = fallbackOnCodecNotFound
@@ -539,15 +567,17 @@ export async function runPipeline(
       try {
         const res = await selectEnhancedStream(
           song,
+          storefront,
           candidate,
           maxSampleRate,
           maxBitDepth,
-          opts.wrapper!,
+          native!,
           logger,
           fetchOpts,
         );
         enhancedInfo = res.info;
         enhancedSource = res.source;
+        fpsCertUrl = res.fpsCertUrl;
         activeCodec = candidate;
         if (candidate !== requestedCodec) {
           notes.push(
@@ -572,7 +602,7 @@ export async function runPipeline(
       songId: song.id,
       mediaUserToken: opts.mediaUserToken,
       appleApi: opts.appleApi,
-      wrapper: opts.wrapper,
+      getFallbackMediaUserToken,
       logger,
       signal,
       fetchImpl: opts.fetchImpl,
@@ -599,7 +629,7 @@ export async function runPipeline(
         media,
         mediaUserToken: opts.mediaUserToken,
         appleApi: opts.appleApi,
-        wrapper: opts.wrapper,
+        getFallbackMediaUserToken,
         logger,
         signal,
       })
@@ -651,26 +681,27 @@ export async function runPipeline(
       mediaUri: media.mediaUri,
     };
   } else {
-    if (!opts.wrapper) throw new Error("wrapper client is required for FairPlay");
+    if (!native) {
+      throw new Error("Signed-in Apple Music account is required for FairPlay");
+    }
     const fairPlayDecryptor =
       opts.fairPlayDecryptor ?? new WebCryptoFairPlayDecryptor();
     const info = enhancedInfo!;
-    const wrapper = opts.wrapper;
 
-    // 4. Overlap key template fetch with media download.
+    // 4. Overlap FairPlay key acquisition with media download.
     const keysStart = performance.now();
-    const keysPromise = wrapper
-      .prepareKeys(song.id, info.keys, signal)
+    const keysPromise = native
+      .prepareKeys(song.id, info.keys, { storefront, certUrl: fpsCertUrl, signal })
       .then((map) => {
         timings.keysFetch = Math.round(performance.now() - keysStart);
         return { map, err: null as unknown };
       })
       .catch((err) => {
         timings.keysFetch = Math.round(performance.now() - keysStart);
-        return { map: new Map<string, string>(), err };
+        return { map: new Map<string, FairPlayKeyMaterial>(), err };
       });
 
-    // 5. Download encrypted media.
+    // 5. Download encrypted media directly from Apple CDN.
     emit("download", "Downloading encrypted media");
     t0 = performance.now();
     encryptedBuf = await downloadMedia(info.mediaUri, {
@@ -693,7 +724,7 @@ export async function runPipeline(
       });
     }
 
-    // 6. Parse fragments & decrypt in place via FairPlay decryptor.
+    // 6. Parse fragments & decrypt in place via WebCrypto FairPlay decryptor.
     emit("decrypt", "Decrypting FairPlay samples");
     t0 = performance.now();
     parsedMp4 = parseFragmentedMp4(encryptedBuf);
@@ -704,7 +735,11 @@ export async function runPipeline(
       async (keyUri) => {
         const cached = prep.map.get(keyUri);
         if (cached) return cached;
-        return wrapper.getKeyTemplate(song.id, keyUri, signal);
+        return native.getFairPlayKey(song.id, keyUri, {
+          storefront,
+          certUrl: fpsCertUrl,
+          signal,
+        });
       },
       fairPlayDecryptor,
       {
@@ -733,7 +768,7 @@ export async function runPipeline(
     };
   }
 
-  // 7. Flatten + tag in one pass into zero-copy Blob parts.
+  // 7. Remux to AMDL-aligned progressive faststart M4A + write iTunes/freeform tags via amcore-hiro-ts.
   emit("remux", "Remuxing to M4A and writing tags");
   const [lyricsRes, coverRes] = await Promise.all([
     lyricsPromise,
@@ -743,8 +778,16 @@ export async function runPipeline(
   if (coverRes.note) notes.push(coverRes.note);
 
   t0 = performance.now();
-  const tags = buildTags(song, lyricsRes.lrc, coverRes.data);
-  const flattened = flattenToParts(encryptedBuf, tags, parsedMp4);
+  const muxed = muxDecryptedFmp4ToM4a(
+    encryptedBuf,
+    song,
+    lyricsRes.lrc,
+    coverRes.data,
+  );
+  const flattened = {
+    parts: [muxed.data],
+    totalSize: muxed.data.byteLength,
+  };
   timings.remux = Math.round(performance.now() - t0);
 
   const albumArtist = firstNonEmpty(song.albumArtist, song.artistName);

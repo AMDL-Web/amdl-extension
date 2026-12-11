@@ -2,6 +2,7 @@ import {
   DEFAULT_FILENAME_TEMPLATE,
   DEFAULT_PLAYLIST_FILENAME_TEMPLATE,
 } from "../core/naming.ts";
+import { DEFAULT_WISP_URL } from "../core/native-service.ts";
 import type {
   Codec,
   CoverFormat,
@@ -9,13 +10,15 @@ import type {
   LyricsTiming,
 } from "../core/types.ts";
 
-export const SETTINGS_SCHEMA_VERSION = 1;
+export const SETTINGS_SCHEMA_VERSION = 2;
 export const SETTINGS_STORAGE_KEY = "settings";
+
+export { DEFAULT_WISP_URL };
 
 export interface ExtensionSettings {
   schemaVersion: number;
-  wrapperUrl: string;
-  wrapperToken: string;
+  /** Optional custom Wisp v1 relay URL used ONLY during Apple ID sign-in. Blank uses DEFAULT_WISP_URL. */
+  wispUrl: string;
   codec: Codec;
   maxSampleRate: number;
   maxBitDepth: number;
@@ -35,8 +38,7 @@ export interface ExtensionSettings {
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   schemaVersion: SETTINGS_SCHEMA_VERSION,
-  wrapperUrl: "",
-  wrapperToken: "",
+  wispUrl: "",
   codec: "alac",
   maxSampleRate: 192000,
   maxBitDepth: 24,
@@ -63,6 +65,21 @@ const VALID_CODECS = new Set<Codec>([
   "ac3",
   "aac-lc",
 ]);
+
+function sanitizeWispUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === DEFAULT_WISP_URL) return "";
+  try {
+    const u = new URL(trimmed);
+    if ((u.protocol === "wss:" || u.protocol === "ws:") && u.host) {
+      return u.toString();
+    }
+  } catch {
+    // drop invalid persisted values
+  }
+  return "";
+}
 
 export function sanitizeSettings(raw: unknown): ExtensionSettings {
   const s =
@@ -97,9 +114,7 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
 
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
-    wrapperUrl: typeof s.wrapperUrl === "string" ? s.wrapperUrl.trim() : "",
-    wrapperToken:
-      typeof s.wrapperToken === "string" ? s.wrapperToken.trim() : "",
+    wispUrl: sanitizeWispUrl(s.wispUrl),
     codec,
     maxSampleRate,
     maxBitDepth,
@@ -148,18 +163,4 @@ export async function saveSettings(
   const clean = sanitizeSettings(settings);
   await chrome.storage.local.set({ [SETTINGS_STORAGE_KEY]: clean });
   return clean;
-}
-
-export function wrapperOriginPattern(address: string): string | null {
-  const trimmed = address.trim().replace(/\/+$/, "");
-  if (!trimmed) return null;
-  const withScheme = trimmed.includes("://") ? trimmed : `http://${trimmed}`;
-  try {
-    const u = new URL(withScheme);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (!u.host) return null;
-    return `${u.origin}/*`;
-  } catch {
-    return null;
-  }
 }

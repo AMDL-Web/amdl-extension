@@ -15,30 +15,21 @@
     "message": "打开设置"
   },
   "loading": {
-    "message": "加载中…"
+    "message": "加载中"
   },
   "modeZeroConfig": {
     "message": "免配置 AAC-LC"
   },
-  "modeWrapperChecking": {
-    "message": "Wrapper：检查中…"
-  },
-  "modeWrapperRegions": {
-    "message": "Wrapper：$REGIONS$",
+  "modeNativeRegions": {
+    "message": "$CODEC$ · $REGIONS$",
     "placeholders": {
-      "regions": {
+      "codec": {
         "content": "$1"
+      },
+      "regions": {
+        "content": "$2"
       }
     }
-  },
-  "modeWrapperNoAccount": {
-    "message": "无账号"
-  },
-  "modeWrapperOffline": {
-    "message": "Wrapper：离线"
-  },
-  "wrapperUnreachable": {
-    "message": "无法连接 Wrapper"
   },
   "emptyQueue": {
     "message": "暂无下载。在 music.apple.com 打开专辑、歌单或歌曲，点下载按钮即可。"
@@ -143,25 +134,102 @@
     "message": "AMDL 设置"
   },
   "optSubtitle": {
-    "message": "不配置 Wrapper 时，AMDL 使用你已登录的 Apple Music 会话下载 256 kbps AAC-LC。配置 Wrapper 后可解锁 ALAC、杜比全景声等 FairPlay 编码。"
+    "message": "登录解锁无损与杜比全景声；不登录则免配置下载 256 kbps AAC-LC。"
   },
-  "optWrapperSection": {
-    "message": "Wrapper（可选）"
+  "optAccountSection": {
+    "message": "Apple 账号"
   },
-  "optWrapperUrl": {
-    "message": "Wrapper 地址"
+  "optAccountSignedOut": {
+    "message": "未登录"
   },
-  "optTestConnection": {
-    "message": "测试连接"
+  "optAccountSignedIn": {
+    "message": "已登录 · $REGIONS$",
+    "placeholders": {
+      "regions": {
+        "content": "$1"
+      }
+    }
   },
-  "optWrapperBlankHint": {
-    "message": "留空则使用免配置 AAC-LC 模式。"
+  "optAppleId": {
+    "message": "Apple ID"
   },
-  "optBearerToken": {
-    "message": "Bearer Token（可选）"
+  "optPassword": {
+    "message": "密码"
   },
-  "optTokenPlaceholder": {
-    "message": "仅保存在本机（不会同步）"
+  "optTwoFactorLabel": {
+    "message": "6 位双重认证验证码"
+  },
+  "optTwoFactorHint": {
+    "message": "请输入 Apple 设备收到的 6 位验证码。"
+  },
+  "optVerifyCode": {
+    "message": "验证"
+  },
+  "optSignIn": {
+    "message": "登录"
+  },
+  "optSigningIn": {
+    "message": "正在登录"
+  },
+  "optSignInSuccess": {
+    "message": "已登录"
+  },
+  "optEnterCredentials": {
+    "message": "请输入 Apple ID 和密码。"
+  },
+  "optDefaultAccount": {
+    "message": "默认"
+  },
+  "optSetDefault": {
+    "message": "设为默认"
+  },
+  "optCheckSession": {
+    "message": "检查"
+  },
+  "optExportSession": {
+    "message": "导出"
+  },
+  "optSignOut": {
+    "message": "退出"
+  },
+  "optChecking": {
+    "message": "检查中"
+  },
+  "optSessionActive": {
+    "message": "订阅有效"
+  },
+  "optSessionValid": {
+    "message": "会话有效"
+  },
+  "optSessionNoSub": {
+    "message": "无有效订阅"
+  },
+  "optSessionExpired": {
+    "message": "会话已失效"
+  },
+  "optAddAccount": {
+    "message": "添加账号"
+  },
+  "optImportSession": {
+    "message": "导入会话"
+  },
+  "optImportHint": {
+    "message": "请选择 device.json 和 session.json，或导出的账号文件。"
+  },
+  "optImportSuccess": {
+    "message": "账号已导入"
+  },
+  "optLoginRelay": {
+    "message": "登录中继"
+  },
+  "optWispUrl": {
+    "message": "Wisp 中继地址（仅用于登录）"
+  },
+  "optWispDesc": {
+    "message": "仅在登录时使用，所有下载与解密均直连 Apple 服务器。"
+  },
+  "optInvalidWispUrl": {
+    "message": "Wisp 中继地址须以 wss:// 或 ws:// 开头。"
   },
   "optShow": {
     "message": "显示"
@@ -196,11 +264,11 @@
   "optCodecAacLc": {
     "message": "AAC-LC（256 kbps Widevine）"
   },
-  "optCodecHintWrapper": {
-    "message": "已连接 Wrapper：可使用 FairPlay 编码与高解析 ALAC。"
+  "optCodecHintSignedIn": {
+    "message": "已解锁无损、高解析 ALAC 与杜比全景声。"
   },
-  "optCodecHintNoWrapper": {
-    "message": "未配置 Wrapper 时不可用（下载 256 kbps AAC-LC）。"
+  "optCodecHintZeroConfig": {
+    "message": "未登录时免配置下载 256k AAC-LC。"
   },
   "optLanguage": {
     "message": "目录语言（可选）"
@@ -218,7 +286,7 @@
     "message": "ALAC 最高位深"
   },
   "optFallback": {
-    "message": "编码缺失时自动回退"
+    "message": "编码缺失时自动回退到 AAC"
   },
   "optLyricsSection": {
     "message": "歌词与封面"
@@ -277,7 +345,7 @@
     }
   },
   "optConcurrency": {
-    "message": "同时下载曲目数（1–4）"
+    "message": "同时下载数"
   },
   "optSaveAs": {
     "message": "每个文件都询问保存位置"
@@ -289,63 +357,10 @@
     "message": "恢复默认"
   },
   "optSaved": {
-    "message": "设置已保存"
+    "message": "已保存"
   },
   "optDefaultsRestored": {
     "message": "已恢复默认设置"
-  },
-  "optEnterUrlFirst": {
-    "message": "请先填写 Wrapper 地址。"
-  },
-  "optRequestingPermission": {
-    "message": "正在请求访问权限…"
-  },
-  "optInvalidUrl": {
-    "message": "Wrapper 地址无效。"
-  },
-  "optPermissionDenied": {
-    "message": "未授予 $PATTERN$ 的访问权限。",
-    "placeholders": {
-      "pattern": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnecting": {
-    "message": "正在连接 $URL$…",
-    "placeholders": {
-      "url": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnected": {
-    "message": "已连接 · $READY$ · 地区：$REGIONS$",
-    "placeholders": {
-      "ready": {
-        "content": "$1"
-      },
-      "regions": {
-        "content": "$2"
-      }
-    }
-  },
-  "optReady": {
-    "message": "就绪"
-  },
-  "optNotReady": {
-    "message": "未就绪"
-  },
-  "optNone": {
-    "message": "无"
-  },
-  "optConnectionFailed": {
-    "message": "连接失败：$ERROR$",
-    "placeholders": {
-      "error": {
-        "content": "$1"
-      }
-    }
   },
   "optUnknownError": {
     "message": "未知错误"

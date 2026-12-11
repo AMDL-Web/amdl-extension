@@ -1,8 +1,11 @@
-import type { JobSnapshot, TestWrapperResponse } from "../shared/messages.ts";
+import type {
+  JobSnapshot,
+  NativeStatusResponse,
+} from "../shared/messages.ts";
 import { applyI18n, t } from "../shared/i18n.ts";
 import { loadSettings } from "../shared/settings.ts";
 
-const modeBadge = document.getElementById("mode-badge") as HTMLSpanElement;
+const modeBadge = document.getElementById("mode-badge") as HTMLButtonElement;
 const queueList = document.getElementById("queue-list") as HTMLElement;
 const queueSummary = document.getElementById("queue-summary") as HTMLSpanElement;
 const clearBtn = document.getElementById("clear-finished") as HTMLButtonElement;
@@ -53,19 +56,22 @@ function localiseNote(note: string): string {
   if (note === "song has no lyrics") return t("noteNoLyrics");
   if (
     note.startsWith("no lyrics found") ||
-    note.startsWith("the wrapper found no lyrics") ||
     note.startsWith("lyrics fetch returned an empty")
   ) {
     return t("noteLyricsNotFound");
   }
-  if (note.startsWith("lyrics left out") || note.startsWith("lyrics conversion failed")) {
+  if (
+    note.startsWith("lyrics left out") ||
+    note.startsWith("lyrics conversion failed")
+  ) {
     return `${t("noteLyricsFailed")} (${note.replace(/^[^:]*:\s*/, "")})`;
   }
   if (note.startsWith("cover left out")) {
     return `${t("noteCoverFailed")} (${note.replace(/^[^:]*:\s*/, "")})`;
   }
   const fb = /^codec (\S+) unavailable; fell back to (\S+)$/.exec(note);
-  if (fb) return t("noteCodecFallback", fb[1]!.toUpperCase(), fb[2]!.toUpperCase());
+  if (fb)
+    return t("noteCodecFallback", fb[1]!.toUpperCase(), fb[2]!.toUpperCase());
   if (/not available in the Apple Music catalog/i.test(note)) {
     return t("noteSkippedUnavailable");
   }
@@ -119,8 +125,8 @@ function renderJobs(): void {
 
   queueList.innerHTML = "";
   for (const j of jobs) {
-    const card = document.createElement("div");
-    card.className = "job-card";
+    const row = document.createElement("div");
+    row.className = "job-row";
 
     const pct = Math.round(overallProgress(j) * 100);
 
@@ -130,6 +136,13 @@ function renderJobs(): void {
         : j.stage === "error"
           ? "progress-fill error"
           : "progress-fill";
+
+    const stageCls =
+      j.stage === "done"
+        ? "job-stage ok"
+        : j.stage === "error"
+          ? "job-stage err"
+          : "job-stage";
 
     const canCancel =
       j.stage !== "done" && j.stage !== "error" && j.stage !== "cancelled";
@@ -142,38 +155,40 @@ function renderJobs(): void {
         `${j.playlistContext.playlistName} #${String(j.playlistContext.playlistIndex).padStart(2, "0")}`,
       );
     }
-    if (j.codec) metaParts.push(j.codec.toUpperCase());
+    if (j.codec && j.stage !== "done") metaParts.push(j.codec.toUpperCase());
 
     const rightStatus =
       j.total > 0 && j.stage !== "done"
         ? `${formatBytes(j.done)} / ${formatBytes(j.total)}`
         : "";
 
-    card.innerHTML = `
+    row.innerHTML = `
       <div class="job-head">
-        <div>
-          <div class="job-title">${escapeHtml(j.title)}</div>
+        <div class="job-info">
+          <div class="job-title" title="${escapeHtml(j.title)}">${escapeHtml(j.title)}</div>
           ${metaParts.length ? `<div class="job-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
         </div>
         <div class="job-actions">
-          ${canCancel ? `<button class="mini-btn" data-act="cancel" data-id="${escapeHtml(j.jobId)}">${escapeHtml(t("cancel"))}</button>` : ""}
-          ${canRetry ? `<button class="mini-btn" data-act="retry" data-id="${escapeHtml(j.jobId)}">${escapeHtml(t("retry"))}</button>` : ""}
+          ${canCancel ? `<button type="button" class="row-action danger" data-act="cancel" data-id="${escapeHtml(j.jobId)}">${escapeHtml(t("cancel"))}</button>` : ""}
+          ${canRetry ? `<button type="button" class="row-action" data-act="retry" data-id="${escapeHtml(j.jobId)}">${escapeHtml(t("retry"))}</button>` : ""}
         </div>
       </div>
       <div class="progress-track"><div class="${fillCls}" style="width:${pct}%"></div></div>
       <div class="job-status">
-        <span>${escapeHtml(stageLabel(j))}</span>
-        <span>${escapeHtml(rightStatus)}</span>
+        <span class="${stageCls}">${escapeHtml(stageLabel(j))}</span>
+        ${rightStatus ? `<span class="job-bytes">${escapeHtml(rightStatus)}</span>` : ""}
       </div>
       ${j.error ? `<div class="job-error">${escapeHtml(j.error)}</div>` : ""}
       ${j.notes.length ? `<div class="job-notes">${escapeHtml(j.notes.map(localiseNote).join(" · "))}</div>` : ""}
     `;
-    queueList.appendChild(card);
+    queueList.appendChild(row);
   }
 }
 
 queueList.addEventListener("click", (ev) => {
-  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
+  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(
+    "button[data-act]",
+  );
   if (!btn) return;
   const act = btn.dataset.act;
   const jobId = btn.dataset.id;
@@ -200,6 +215,10 @@ optionsBtn.addEventListener("click", () => {
   void chrome.runtime.openOptionsPage();
 });
 
+modeBadge.addEventListener("click", () => {
+  void chrome.runtime.openOptionsPage();
+});
+
 chrome.runtime.onMessage.addListener((msg: unknown) => {
   if (!msg || typeof msg !== "object") return false;
   const m = msg as { type?: string; job?: JobSnapshot };
@@ -211,7 +230,7 @@ chrome.runtime.onMessage.addListener((msg: unknown) => {
 });
 
 async function init(): Promise<void> {
-  const [settings, jobsResp] = await Promise.all([
+  const [settings, jobsResp, nativeResp] = await Promise.all([
     loadSettings(),
     chrome.runtime
       .sendMessage({ type: "get-jobs" })
@@ -219,6 +238,9 @@ async function init(): Promise<void> {
       ok?: boolean;
       jobs?: JobSnapshot[];
     }>,
+    chrome.runtime
+      .sendMessage({ type: "get-native-status" })
+      .catch(() => ({ ok: false, accounts: [] })) as Promise<NativeStatusResponse>,
   ]);
 
   if (jobsResp?.ok && Array.isArray(jobsResp.jobs)) {
@@ -226,32 +248,22 @@ async function init(): Promise<void> {
   }
   renderJobs();
 
-  if (!settings.wrapperUrl) {
+  const accounts = nativeResp?.ok ? nativeResp.accounts ?? [] : [];
+  if (accounts.length === 0) {
     modeBadge.textContent = t("modeZeroConfig");
-    modeBadge.className = "badge";
+    modeBadge.className = "mode-link";
     return;
   }
 
-  modeBadge.textContent = t("modeWrapperChecking");
-  const test = (await chrome.runtime
-    .sendMessage({
-      type: "test-wrapper",
-      address: settings.wrapperUrl,
-      token: settings.wrapperToken,
-    })
-    .catch(() => ({ ok: false, error: "unreachable" }))) as TestWrapperResponse;
-
-  if (test?.ok && test.status) {
-    const regions = test.status.regions.length
-      ? test.status.regions.join(", ")
-      : t("modeWrapperNoAccount");
-    modeBadge.textContent = t("modeWrapperRegions", regions);
-    modeBadge.className = test.status.ready ? "badge ok" : "badge err";
-  } else {
-    modeBadge.textContent = t("modeWrapperOffline");
-    modeBadge.className = "badge err";
-    modeBadge.title = test?.error || t("wrapperUnreachable");
-  }
+  const regions = Array.from(
+    new Set(accounts.map((a) => a.country.toUpperCase())),
+  ).join(", ");
+  modeBadge.textContent = t(
+    "modeNativeRegions",
+    settings.codec.toUpperCase(),
+    regions,
+  );
+  modeBadge.className = "mode-link ok";
 }
 
 applyI18n();

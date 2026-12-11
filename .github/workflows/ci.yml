@@ -33,6 +33,13 @@ jobs:
       - run: pnpm build
       - run: pnpm package
 
+      - name: Check Wisp relay worker
+        working-directory: workers/wisp
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm build
+
       - name: Bundle size
         run: |
           {

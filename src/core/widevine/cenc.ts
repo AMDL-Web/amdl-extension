@@ -156,7 +156,7 @@ export function createWidevineAacLcHandler(
       media,
       mediaUserToken,
       appleApi,
-      wrapper,
+      getFallbackMediaUserToken,
       logger,
       signal,
     }) {
@@ -176,9 +176,9 @@ export function createWidevineAacLcHandler(
             signal,
           );
         } catch (err) {
-          if (isUserTokenRejected(err) && wrapper) {
+          if (isUserTokenRejected(err) && getFallbackMediaUserToken) {
             logger.warn(
-              "media-user-token rejected by acquireWebPlaybackLicense; falling back to wrapper",
+              "web media-user-token rejected by acquireWebPlaybackLicense; falling back to native account token",
               { songId },
             );
           } else {
@@ -187,17 +187,22 @@ export function createWidevineAacLcHandler(
         }
       }
 
-      if (!licenseB64) {
-        if (!wrapper) {
-          throw new Error(
-            "Sign in to Apple Music (or configure a wrapper) to acquire AAC-LC license.",
+      if (!licenseB64 && getFallbackMediaUserToken) {
+        const nativeTok = (await getFallbackMediaUserToken())?.trim() ?? "";
+        if (nativeTok) {
+          licenseB64 = await appleApi.license(
+            nativeTok,
+            songId,
+            challengeB64,
+            media.keyUri,
+            signal,
           );
         }
-        licenseB64 = await wrapper.license(
-          songId,
-          challengeB64,
-          media.keyUri,
-          signal,
+      }
+
+      if (!licenseB64) {
+        throw new Error(
+          "Sign in to Apple Music on music.apple.com (or in AMDL Settings) to download AAC-LC.",
         );
       }
 
