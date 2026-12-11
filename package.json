@@ -5,6 +5,7 @@
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
+    "postinstall": "node scripts/prepare-deps.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -26,5 +27,8 @@
   "packageManager": "pnpm@10.14.0",
   "engines": {
     "node": ">=22.18"
+  },
+  "dependencies": {
+    "amcore-hiro-ts": "https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047"
   }
 }

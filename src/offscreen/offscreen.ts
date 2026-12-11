@@ -2,25 +2,31 @@ import {
   AppleApi,
   type LibraryLockupRecord,
 } from "../core/apple-api.ts";
+import { ExtensionDirectHttpClient } from "../core/extension-http.ts";
 import { WebCryptoFairPlayDecryptor } from "../core/fairplay.ts";
 import {
   type PlaylistContext,
   buildJobDedupKey,
 } from "../core/naming.ts";
+import {
+  type LoginFlowState,
+  NativeAccountService,
+} from "../core/native-service.ts";
 import { runPipeline } from "../core/pipeline.ts";
 import { createConsoleLogger } from "../core/types.ts";
 import { createWidevineAacLcHandler } from "../core/widevine/cenc.ts";
-import { WrapperClient } from "../core/wrapper-client.ts";
 import type {
   AlbumTrackSummary,
   CollectionKind,
   EnqueueCollectionResponse,
   JobSnapshot,
+  NativeCheckAccountResponse,
+  NativeExportAccountResponse,
+  NativeStatusResponse,
   OffscreenForwardEnvelope,
   PageTokens,
   ResolvedAlbumSummary,
   RuntimeRequest,
-  TestWrapperResponse,
 } from "../shared/messages.ts";
 import {
   DEFAULT_SETTINGS,
@@ -30,11 +36,9 @@ import {
 
 const logger = createConsoleLogger("[amdl-offscreen]");
 
-// Runtime state kept strictly in offscreen memory (tokens are NEVER persisted).
+// Runtime state kept strictly in offscreen memory (web page tokens are NEVER persisted).
 let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
 const memoryTokens: PageTokens = {};
-let wrapperClient: WrapperClient | null = null;
-let wrapperClientKey = "";
 
 const collectionCache = new Map<
   string,
@@ -46,8 +50,48 @@ const libraryLockupCache = new Map<
 >();
 
 const fairPlayDecryptor = new WebCryptoFairPlayDecryptor();
-
 const aacLcHandler = createWidevineAacLcHandler();
+
+let nativeServicePromise: Promise<NativeAccountService> | null = null;
+let nativeServiceReady: NativeAccountService | null = null;
+
+function broadcastLoginState(
+  state: LoginFlowState,
+  service?: NativeAccountService,
+): void {
+  const accounts = service?.listAccounts();
+  void chrome.runtime
+    .sendMessage({
+      type: "login-state-update",
+      state,
+      ...(accounts ? { accounts } : {}),
+    })
+    .catch(() => {});
+}
+
+function ensureNativeService(): Promise<NativeAccountService> {
+  if (!nativeServicePromise) {
+    const directStoreHttp = new ExtensionDirectHttpClient();
+    nativeServicePromise = NativeAccountService.open({
+      http: directStoreHttp,
+      logger,
+      onLoginStateChange(state) {
+        broadcastLoginState(state, nativeServiceReady ?? undefined);
+      },
+    }).then((svc) => {
+      nativeServiceReady = svc;
+      return svc;
+    });
+  }
+  return nativeServicePromise;
+}
+
+// Warm up persisted accounts immediately on offscreen startup.
+void ensureNativeService().catch((err) => {
+  logger.warn("failed to initialize native account store", {
+    error: err instanceof Error ? err.message : String(err),
+  });
+});
 
 function mergeTokens(incoming?: PageTokens): void {
   if (!incoming) return;
@@ -88,25 +132,6 @@ const appleApi = new AppleApi({
     return refreshed?.developerToken?.trim() || null;
   },
 });
-
-function getWrapperClient(settings: ExtensionSettings): WrapperClient | undefined {
-  const addr = settings.wrapperUrl.trim();
-  if (!addr) {
-    wrapperClient = null;
-    wrapperClientKey = "";
-    return undefined;
-  }
-  const key = `${addr}\0${settings.wrapperToken}`;
-  if (wrapperClient && wrapperClientKey === key) {
-    return wrapperClient;
-  }
-  wrapperClient = new WrapperClient({
-    address: addr,
-    token: settings.wrapperToken || undefined,
-  });
-  wrapperClientKey = key;
-  return wrapperClient;
-}
 
 interface InternalJob {
   snapshot: JobSnapshot;
@@ -156,9 +181,9 @@ function updateJob(
   return job.snapshot;
 }
 
-function effectiveCodec(): string {
-  const wrapper = getWrapperClient(currentSettings);
-  return wrapper ? currentSettings.codec : "aac-lc";
+function effectiveCodec(nativeService?: NativeAccountService): string {
+  const svc = nativeService ?? nativeServiceReady;
+  return svc?.hasAccount() ? currentSettings.codec : "aac-lc";
 }
 
 function findDuplicateJob(dedupKey: string): InternalJob | undefined {
@@ -186,6 +211,9 @@ async function resolveAccountStorefront(): Promise<string> {
       });
     }
   }
+  const svc = await ensureNativeService();
+  const defAcc = svc.listAccounts().find((a) => a.isDefault) ?? svc.listAccounts()[0];
+  if (defAcc?.country) return defAcc.country;
   return memoryTokens.storefrontId?.trim().toLowerCase() || "cn";
 }
 
@@ -196,13 +224,14 @@ function enqueueSongJob(args: {
   artistHint?: string;
   playlistContext?: PlaylistContext;
   initialNotes?: string[];
+  nativeService?: NativeAccountService;
 }): JobSnapshot {
   const dedupKey = buildJobDedupKey({
     songId: args.songId,
     filenameTemplate: currentSettings.filenameTemplate,
     playlistFilenameTemplate: currentSettings.playlistFilenameTemplate,
     playlistContext: args.playlistContext,
-    codec: effectiveCodec(),
+    codec: effectiveCodec(args.nativeService),
   });
   const existing = findDuplicateJob(dedupKey);
   if (existing) {
@@ -255,7 +284,8 @@ function pumpQueue(): void {
 
 async function runJob(job: InternalJob): Promise<void> {
   const settings = currentSettings;
-  const wrapper = getWrapperClient(settings);
+  const nativeService = await ensureNativeService();
+  const hasNative = nativeService.hasAccount();
   const language = settings.language || memoryTokens.language || "zh-Hans_CN";
 
   try {
@@ -263,7 +293,7 @@ async function runJob(job: InternalJob): Promise<void> {
       url: job.snapshot.songId,
       storefront: job.snapshot.storefront,
       language,
-      codec: wrapper ? settings.codec : "aac-lc",
+      codec: hasNative ? settings.codec : "aac-lc",
       maxSampleRate: settings.maxSampleRate,
       maxBitDepth: settings.maxBitDepth,
       fallbackOnCodecNotFound: settings.fallbackOnCodecNotFound,
@@ -278,7 +308,7 @@ async function runJob(job: InternalJob): Promise<void> {
       playlistFilenameTemplate: settings.playlistFilenameTemplate,
       playlistContext: job.snapshot.playlistContext,
       appleApi,
-      wrapper,
+      nativeProvider: hasNative ? nativeService : undefined,
       fairPlayDecryptor,
       aacLcDecryptor: aacLcHandler,
       logger,
@@ -413,8 +443,6 @@ async function resolveCollectionSummary(
     ).length;
     const skippedNonSongCount = tracks.filter((t) => t.nonSong).length;
 
-    // A library album lists only the tracks lyjw saved; download exactly what the
-    // page shows (never expand to the full catalog album).
     summary = {
       id: libAlbum.id,
       kind: "library-album",
@@ -535,6 +563,7 @@ async function resolveLibraryLockup(args: {
 function enqueueSummaryTracks(
   summary: ResolvedAlbumSummary,
   isPlaylist: boolean,
+  nativeService: NativeAccountService,
 ): EnqueueCollectionResponse {
   const sf = summary.storefront || "cn";
   const downloadable = summary.tracks.filter((t) => Boolean(t.id) && !t.nonSong);
@@ -567,6 +596,7 @@ function enqueueSummaryTracks(
       songId: t.id,
       titleHint: t.name,
       artistHint: t.artistName,
+      nativeService,
       ...(isPlaylist
         ? {
             playlistContext: {
@@ -597,20 +627,113 @@ async function handlePayload(
   switch (payload.type) {
     case "settings-updated": {
       currentSettings = sanitizeSettings(payload.settings);
-      getWrapperClient(currentSettings);
       pumpQueue();
       return { ok: true };
     }
+    case "get-native-status": {
+      const svc = await ensureNativeService();
+      return {
+        ok: true,
+        accounts: svc.listAccounts(),
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-login": {
+      const svc = await ensureNativeService();
+      const wispUrl = payload.wispUrl ?? currentSettings.wispUrl;
+      // Launch login flow asynchronously so Chrome message channel never times out while waiting for 2FA.
+      void svc.startLogin({
+        email: payload.email,
+        password: payload.password,
+        wispUrl,
+        twoFactorCode: payload.twoFactorCode,
+      });
+      return {
+        ok: true,
+        accounts: svc.listAccounts(),
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-login-2fa": {
+      const svc = await ensureNativeService();
+      const res = svc.submitTwoFactorCode(payload.code);
+      return {
+        ok: res.ok,
+        error: res.error,
+        accounts: svc.listAccounts(),
+        loginState: svc.getLoginState(),
+      };
+    }
+    case "native-login-cancel": {
+      const svc = await ensureNativeService();
+      svc.cancelLogin();
+      return {
+        ok: true,
+        accounts: svc.listAccounts(),
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-logout": {
+      const svc = await ensureNativeService();
+      const accounts = await svc.removeAccount(payload.selector);
+      broadcastLoginState(svc.getLoginState(), svc);
+      return {
+        ok: true,
+        accounts,
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-set-default": {
+      const svc = await ensureNativeService();
+      const accounts = await svc.setDefaultAccount(payload.selector);
+      broadcastLoginState(svc.getLoginState(), svc);
+      return {
+        ok: true,
+        accounts,
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-check-account": {
+      const svc = await ensureNativeService();
+      const res = await svc.checkAccountSession(payload.selector);
+      return {
+        ok: true,
+        ...res,
+      } satisfies NativeCheckAccountResponse;
+    }
+    case "native-import-account": {
+      const svc = await ensureNativeService();
+      await svc.importAccountBundle({
+        device: payload.device,
+        session: payload.session,
+        username: payload.username,
+        setDefault: true,
+      });
+      const accounts = svc.listAccounts();
+      broadcastLoginState(svc.getLoginState(), svc);
+      return {
+        ok: true,
+        accounts,
+        loginState: svc.getLoginState(),
+      } satisfies NativeStatusResponse;
+    }
+    case "native-export-account": {
+      const svc = await ensureNativeService();
+      const bundle = svc.exportAccountBundle(payload.selector);
+      return {
+        ok: true,
+        device: bundle.device,
+        session: bundle.session,
+      } satisfies NativeExportAccountResponse;
+    }
     case "enqueue-song": {
       mergeTokens(payload.tokens);
+      const svc = await ensureNativeService();
       const storefront =
         payload.useAccountStorefront || !payload.storefront
           ? await resolveAccountStorefront()
           : payload.storefront.toLowerCase();
       let playlistContext = payload.playlistContext;
-      // Canonicalize playlist name via the cached collection summary so row clicks
-      // and header clicks always share the same destination folder & dedupKey
-      // even when the DOM renders a different locale title than the Apple API.
       if (playlistContext?.playlistId) {
         const plKind: CollectionKind = payload.useAccountStorefront
           ? "library-playlist"
@@ -637,6 +760,7 @@ async function handlePayload(
         titleHint: payload.titleHint,
         artistHint: payload.artistHint,
         playlistContext,
+        nativeService: svc,
       });
       return { ok: true, job: snapshot };
     }
@@ -670,39 +794,43 @@ async function handlePayload(
     }
     case "enqueue-album": {
       mergeTokens(payload.tokens);
+      const svc = await ensureNativeService();
       const summary = await resolveCollectionSummary(
         "album",
         payload.storefront,
         payload.albumId,
       );
-      return enqueueSummaryTracks(summary, false);
+      return enqueueSummaryTracks(summary, false, svc);
     }
     case "enqueue-library-album": {
       mergeTokens(payload.tokens);
+      const svc = await ensureNativeService();
       const summary = await resolveCollectionSummary(
         "library-album",
         "",
         payload.libraryAlbumId,
       );
-      return enqueueSummaryTracks(summary, false);
+      return enqueueSummaryTracks(summary, false, svc);
     }
     case "enqueue-playlist": {
       mergeTokens(payload.tokens);
+      const svc = await ensureNativeService();
       const summary = await resolveCollectionSummary(
         "playlist",
         payload.storefront,
         payload.playlistId,
       );
-      return enqueueSummaryTracks(summary, true);
+      return enqueueSummaryTracks(summary, true, svc);
     }
     case "enqueue-library-playlist": {
       mergeTokens(payload.tokens);
+      const svc = await ensureNativeService();
       const summary = await resolveCollectionSummary(
         "library-playlist",
         "",
         payload.libraryPlaylistId,
       );
-      return enqueueSummaryTracks(summary, true);
+      return enqueueSummaryTracks(summary, true, svc);
     }
     case "get-jobs": {
       const list = Array.from(jobs.values())
@@ -753,28 +881,15 @@ async function handlePayload(
       }
       return { ok: true };
     }
-    case "test-wrapper": {
-      try {
-        const client = new WrapperClient({
-          address: payload.address,
-          token: payload.token || undefined,
-          timeoutMs: 10_000,
-        });
-        const status = await client.status();
-        return { ok: true, status } satisfies TestWrapperResponse;
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        } satisfies TestWrapperResponse;
-      }
-    }
     case "offscreen-revoke-blob": {
       revokeBlobUrl(payload.blobUrl);
       return { ok: true };
     }
     default:
-      return { ok: false, error: `unhandled message ${(payload as { type?: string }).type}` };
+      return {
+        ok: false,
+        error: `unhandled message ${(payload as { type?: string }).type}`,
+      };
   }
 }
 

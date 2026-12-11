@@ -1,26 +1,14 @@
 /**
  * Pure-TypeScript FairPlay SAMPLE-AES-CBC decryptor backed by native WebCrypto
- * `SubtleCrypto` (AES-128-CBC), with algebraic x86_64 key extraction + 3-block
- * cryptographic self-verification + pure-TS x86 white-box fallback for legacy
- * wrappers.
+ * `SubtleCrypto` (AES-128-CBC).
  *
- * No WebAssembly, no Web Workers, and no `'wasm-unsafe-eval'` CSP required.
+ * Accepts raw 16-byte AES-128 key + 16-byte IV pairs unwrapped directly by
+ * `amcore-hiro-ts` (FairPlay SPC/CKC). No WebAssembly, no Web Workers, and no
+ * `'wasm-unsafe-eval'` CSP required.
  */
 
-import {
-  type ParsedFairPlayTemplate,
-  decryptSampleX86,
-  formatCompactAesCbcJson,
-  parseFairPlayTemplate,
-} from "./fairplay/aes-extract.ts";
 import type { ParsedFragment } from "./mp4/fragments.ts";
 import type { Logger } from "./types.ts";
-
-export {
-  formatCompactAesCbcJson,
-  parseFairPlayTemplate,
-  type ParsedFairPlayTemplate,
-};
 
 const EMPTY_BYTES = new Uint8Array(new ArrayBuffer(0));
 const MAX_BATCH_BYTES = 4 * 1024 * 1024;
@@ -31,15 +19,65 @@ export interface SampleSpan {
   size: number;
 }
 
+export interface FairPlayKeyMaterial {
+  key: Uint8Array;
+  iv: Uint8Array;
+}
+
+export interface ImportedFairPlayKey {
+  key: Uint8Array<ArrayBuffer>;
+  iv: Uint8Array<ArrayBuffer>;
+  cryptoKey: CryptoKey;
+}
+
 export interface FairPlayDecryptor {
   decryptSamplesInPlace(
     keyUri: string,
-    templateJson: string,
+    material: FairPlayKeyMaterial,
     buf: Uint8Array,
     samples: readonly SampleSpan[],
     signal?: AbortSignal,
   ): Promise<void>;
   dispose?(): void;
+}
+
+function toHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    out += bytes[i]!.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function copyToArrayBuffer(src: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(new ArrayBuffer(src.byteLength));
+  out.set(src);
+  return out;
+}
+
+export async function importFairPlayKey(
+  material: FairPlayKeyMaterial,
+): Promise<ImportedFairPlayKey> {
+  if (material.key.byteLength !== 16) {
+    throw new Error(
+      `fairplay AES-128-CBC key is ${material.key.byteLength} bytes, want 16`,
+    );
+  }
+  if (material.iv.byteLength !== 16) {
+    throw new Error(
+      `fairplay AES-128-CBC iv is ${material.iv.byteLength} bytes, want 16`,
+    );
+  }
+  const key = copyToArrayBuffer(material.key);
+  const iv = copyToArrayBuffer(material.iv);
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    key,
+    { name: "AES-CBC" },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { key, iv, cryptoKey };
 }
 
 /**
@@ -60,7 +98,7 @@ export interface FairPlayDecryptor {
  *    `buf`.
  */
 export async function decryptSamplesAesCbcInPlace(
-  parsed: Extract<ParsedFairPlayTemplate, { kind: "aes128cbc" }>,
+  imported: ImportedFairPlayKey,
   buf: Uint8Array,
   samples: readonly SampleSpan[],
   signal?: AbortSignal,
@@ -89,7 +127,7 @@ export async function decryptSamplesAesCbcInPlace(
   const padBlock = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: "AES-CBC", iv: lastBlock },
-      parsed.cryptoKey,
+      imported.cryptoKey,
       EMPTY_BYTES,
     ),
   );
@@ -101,8 +139,8 @@ export async function decryptSamplesAesCbcInPlace(
 
   const pt = new Uint8Array(
     await crypto.subtle.decrypt(
-      { name: "AES-CBC", iv: parsed.iv },
-      parsed.cryptoKey,
+      { name: "AES-CBC", iv: imported.iv },
+      imported.cryptoKey,
       ct,
     ),
   );
@@ -112,7 +150,7 @@ export async function decryptSamplesAesCbcInPlace(
     );
   }
 
-  const iv = parsed.iv;
+  const iv = imported.iv;
   packedOff = 0;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i]!;
@@ -121,8 +159,7 @@ export async function decryptSamplesAesCbcInPlace(
     if (packedOff > 0) {
       const prevOff = packedOff - 16;
       for (let k = 0; k < 16; k++) {
-        pt[packedOff + k] =
-          pt[packedOff + k]! ^ ct[prevOff + k]! ^ iv[k]!;
+        pt[packedOff + k] = pt[packedOff + k]! ^ ct[prevOff + k]! ^ iv[k]!;
       }
     }
     buf.set(pt.subarray(packedOff, packedOff + head), s.offset);
@@ -132,20 +169,16 @@ export async function decryptSamplesAesCbcInPlace(
 
 /**
  * Default FairPlay decryptor powered by WebCrypto `SubtleCrypto` AES-128-CBC.
- * Caches parsed/imported keys by `(keyUri, templateJson)` in a bounded LRU so
- * key rotation (`keyEpoch` change) can never serve a stale `CryptoKey`.
+ * Caches imported keys by `(keyUri, keyHex, ivHex)` in a bounded LRU.
  */
 export class WebCryptoFairPlayDecryptor implements FairPlayDecryptor {
-  private readonly keyCache = new Map<
-    string,
-    Promise<ParsedFairPlayTemplate>
-  >();
+  private readonly keyCache = new Map<string, Promise<ImportedFairPlayKey>>();
 
-  async getParsedKey(
+  async getImportedKey(
     keyUri: string,
-    templateJson: string,
-  ): Promise<ParsedFairPlayTemplate> {
-    const cacheKey = `${keyUri}\0${templateJson}`;
+    material: FairPlayKeyMaterial,
+  ): Promise<ImportedFairPlayKey> {
+    const cacheKey = `${keyUri}\0${toHex(material.key)}\0${toHex(material.iv)}`;
     const hit = this.keyCache.get(cacheKey);
     if (hit) {
       this.keyCache.delete(cacheKey);
@@ -153,7 +186,7 @@ export class WebCryptoFairPlayDecryptor implements FairPlayDecryptor {
       return hit;
     }
 
-    const pending = parseFairPlayTemplate(templateJson).catch((err) => {
+    const pending = importFairPlayKey(material).catch((err) => {
       if (this.keyCache.get(cacheKey) === pending) {
         this.keyCache.delete(cacheKey);
       }
@@ -170,7 +203,7 @@ export class WebCryptoFairPlayDecryptor implements FairPlayDecryptor {
 
   async decryptSamplesInPlace(
     keyUri: string,
-    templateJson: string,
+    material: FairPlayKeyMaterial,
     buf: Uint8Array,
     samples: readonly SampleSpan[],
     signal?: AbortSignal,
@@ -179,21 +212,8 @@ export class WebCryptoFairPlayDecryptor implements FairPlayDecryptor {
     if (signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
-    const parsed = await this.getParsedKey(keyUri, templateJson);
-    if (parsed.kind === "aes128cbc") {
-      await decryptSamplesAesCbcInPlace(parsed, buf, samples, signal);
-      return;
-    }
-    // Pure-TS x86 white-box fallback (only hit if 3-block self-verification failed).
-    for (let i = 0; i < samples.length; i++) {
-      if ((i & 63) === 0 && signal?.aborted) {
-        throw new DOMException("Aborted", "AbortError");
-      }
-      const s = samples[i]!;
-      const head = s.size & ~15;
-      if (head === 0) continue;
-      decryptSampleX86(parsed.tmpl, buf.subarray(s.offset, s.offset + head));
-    }
+    const imported = await this.getImportedKey(keyUri, material);
+    await decryptSamplesAesCbcInPlace(imported, buf, samples, signal);
   }
 
   dispose(): void {
@@ -216,7 +236,7 @@ export async function decryptFairPlayInPlace(
   buf: Uint8Array,
   fragments: readonly ParsedFragment[],
   keys: readonly string[],
-  getTemplateJson: (keyUri: string) => Promise<string>,
+  getKeyMaterial: (keyUri: string) => Promise<FairPlayKeyMaterial>,
   decryptor: FairPlayDecryptor = new WebCryptoFairPlayDecryptor(),
   opts: {
     signal?: AbortSignal;
@@ -277,12 +297,12 @@ export async function decryptFairPlayInPlace(
     notes.push(msg);
   }
 
-  // Resolve all needed templates in parallel before decrypting.
+  // Resolve all needed keys in parallel before decrypting.
   const neededKeys = Array.from(new Set(batches.map((b) => b.keyUri)));
-  const templateByKey = new Map<string, string>();
+  const materialByKey = new Map<string, FairPlayKeyMaterial>();
   await Promise.all(
     neededKeys.map(async (k) => {
-      templateByKey.set(k, await getTemplateJson(k));
+      materialByKey.set(k, await getKeyMaterial(k));
     }),
   );
 
@@ -292,10 +312,10 @@ export async function decryptFairPlayInPlace(
     if (opts.signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
-    const templateJson = templateByKey.get(batch.keyUri)!;
+    const material = materialByKey.get(batch.keyUri)!;
     await decryptor.decryptSamplesInPlace(
       batch.keyUri,
-      templateJson,
+      material,
       buf,
       batch.samples,
       opts.signal,

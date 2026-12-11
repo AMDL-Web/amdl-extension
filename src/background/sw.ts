@@ -4,12 +4,16 @@ import type {
   RuntimeRequest,
 } from "../shared/messages.ts";
 import { loadSettings } from "../shared/settings.ts";
+import {
+  clearOrphanedNativeRules,
+  executeNativeFetch,
+} from "./native-fetch.ts";
 
-const APPLE_DNR_RULE_ID = 1001;
-const APPLE_API_DOMAINS = [
+const APPLE_WEB_API_RULE_ID = 1001;
+const APPLE_WIDEVINE_LICENSE_RULE_ID = 1002;
+const APPLE_WEB_API_DOMAINS = [
   "amp-api.music.apple.com",
   "play.music.apple.com",
-  "play.itunes.apple.com",
 ];
 
 let dnrInstalled = false;
@@ -19,29 +23,49 @@ const downloadBlobUrls = new Map<number, string>();
 async function ensureAppleDnrRule(): Promise<void> {
   if (dnrInstalled) return;
   const extensionId = chrome.runtime.id;
+  const webHeaders: chrome.declarativeNetRequest.ModifyHeaderInfo[] = [
+    {
+      header: "Origin",
+      operation: chrome.declarativeNetRequest.HeaderOperation.SET,
+      value: "https://music.apple.com",
+    },
+    {
+      header: "Referer",
+      operation: chrome.declarativeNetRequest.HeaderOperation.SET,
+      value: "https://music.apple.com/",
+    },
+  ];
+  // Scope play.itunes.apple.com web Origin/Referer strictly to Widevine
+  // acquireWebPlaybackLicense so native Store endpoints (subPlaybackDispatch,
+  // /music/fps, createMusicToken, signSapSetup) never inherit web Origin headers.
   await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [APPLE_DNR_RULE_ID],
+    removeRuleIds: [APPLE_WEB_API_RULE_ID, APPLE_WIDEVINE_LICENSE_RULE_ID],
     addRules: [
       {
-        id: APPLE_DNR_RULE_ID,
-        priority: 1,
+        id: APPLE_WEB_API_RULE_ID,
+        priority: 2,
         action: {
           type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
-          requestHeaders: [
-            {
-              header: "Origin",
-              operation: chrome.declarativeNetRequest.HeaderOperation.SET,
-              value: "https://music.apple.com",
-            },
-            {
-              header: "Referer",
-              operation: chrome.declarativeNetRequest.HeaderOperation.SET,
-              value: "https://music.apple.com/",
-            },
-          ],
+          requestHeaders: webHeaders,
         },
         condition: {
-          requestDomains: APPLE_API_DOMAINS,
+          requestDomains: APPLE_WEB_API_DOMAINS,
+          initiatorDomains: [extensionId],
+          resourceTypes: [
+            chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST,
+          ],
+        },
+      },
+      {
+        id: APPLE_WIDEVINE_LICENSE_RULE_ID,
+        priority: 2,
+        action: {
+          type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
+          requestHeaders: webHeaders,
+        },
+        condition: {
+          urlFilter:
+            "||play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense",
           initiatorDomains: [extensionId],
           resourceTypes: [
             chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST,
@@ -65,7 +89,7 @@ async function ensureOffscreen(): Promise<void> {
         url: "offscreen/offscreen.html",
         reasons: [chrome.offscreen.Reason.BLOBS],
         justification:
-          "Run WebCrypto FairPlay/Widevine decryption and audio Blob assembly.",
+          "Run native Apple Music auth/FairPlay/Widevine decryption and M4A Blob assembly.",
       })
       .finally(() => {
         offscreenCreating = null;
@@ -203,6 +227,7 @@ async function injectContentScriptsIntoOpenTabs(): Promise<void> {
 
 chrome.runtime.onInstalled.addListener((details) => {
   dnrInstalled = false;
+  void clearOrphanedNativeRules();
   void ensureAppleDnrRule();
   if (details.reason === "install" || details.reason === "update") {
     void injectContentScriptsIntoOpenTabs();
@@ -211,6 +236,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 chrome.runtime.onStartup.addListener(() => {
   dnrInstalled = false;
+  void clearOrphanedNativeRules();
   void ensureAppleDnrRule();
 });
 
@@ -231,6 +257,18 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) =>
 
   const msg = rawMsg as RuntimeRequest;
   switch (msg.type) {
+    case "sw-native-fetch": {
+      void executeNativeFetch(msg.payload)
+        .then(sendResponse)
+        .catch((err) =>
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      return true;
+    }
+
     case "enqueue-song":
     case "enqueue-album":
     case "enqueue-library-album":
@@ -257,7 +295,15 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) =>
     case "cancel-job":
     case "retry-job":
     case "clear-finished":
-    case "test-wrapper":
+    case "get-native-status":
+    case "native-login":
+    case "native-login-2fa":
+    case "native-login-cancel":
+    case "native-logout":
+    case "native-set-default":
+    case "native-check-account":
+    case "native-import-account":
+    case "native-export-account":
     case "settings-updated": {
       void forwardToOffscreen(msg)
         .then(sendResponse)

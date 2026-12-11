@@ -124,6 +124,7 @@ interface RawAlbumData {
     artwork?: RawArtwork;
     contentRating?: string;
     isMasteredForItunes?: boolean;
+    isCompilation?: boolean;
     url?: string;
     audioTraits?: string[];
   };
@@ -315,12 +316,22 @@ function mapSong(raw: RawSongData): Song {
     song.trackCount = aa.trackCount ?? 0;
   }
 
-  const artist = raw.relationships?.artists?.data?.[0];
+  const artistList = raw.relationships?.artists?.data ?? [];
+  const artistNames = artistList
+    .map((ar) => ar.attributes?.name?.trim() ?? "")
+    .filter(Boolean);
+  if (artistNames.length > 0) {
+    song.artists = artistNames;
+  }
+  const artist = artistList[0];
   if (artist) {
     const ara = artist.attributes ?? {};
     song.artistId = artist.id;
     song.artistArtworkUrl = ara.artwork?.url ?? "";
     song.artistUrl = ara.url ?? "";
+  }
+  if (album?.attributes?.isCompilation) {
+    song.isCompilation = true;
   }
   return song;
 }
@@ -373,6 +384,15 @@ export function enrichWithAlbum(song: Song, album: Collection): Song {
     out.discCount = maxDisc(album.tracks);
   }
   out.albumArtist = album.artist;
+  if (album.artists && album.artists.length > 0) {
+    out.albumArtists = album.artists;
+  }
+  if (album.isCompilation) {
+    out.isCompilation = true;
+  }
+  if (!out.albumRelease && album.releaseDate) {
+    out.albumRelease = album.releaseDate;
+  }
   if (!out.artistUrl) {
     out.artistUrl = album.artistUrl;
   }
@@ -950,7 +970,11 @@ export class AppleApi {
     }
     const rawTracks = await this.allTrackPages(album.relationships?.tracks, signal);
     const aa = album.attributes ?? {};
-    const albumArtist = album.relationships?.artists?.data?.[0];
+    const albumArtistsList = album.relationships?.artists?.data ?? [];
+    const albumArtistNames = albumArtistsList
+      .map((ar) => ar.attributes?.name?.trim() ?? "")
+      .filter(Boolean);
+    const albumArtist = albumArtistsList[0];
     const albumArtistId = albumArtist?.id ?? "";
     const albumArtistArtworkUrl = albumArtist?.attributes?.artwork?.url ?? "";
     const albumArtistUrl = firstNonEmpty(
@@ -966,6 +990,8 @@ export class AppleApi {
       s.albumId = album.id;
       s.albumName = firstNonEmpty(s.albumName, aa.name);
       s.albumArtist = aa.artistName ?? "";
+      if (albumArtistNames.length > 0) s.albumArtists = albumArtistNames;
+      if (aa.isCompilation) s.isCompilation = true;
       s.albumArtistId = albumArtistId;
       s.albumRelease = aa.releaseDate ?? "";
       s.copyright = aa.copyright ?? "";
@@ -991,6 +1017,8 @@ export class AppleApi {
       type: "album",
       name: aa.name ?? "",
       artist: aa.artistName ?? "",
+      ...(albumArtistNames.length > 0 ? { artists: albumArtistNames } : {}),
+      ...(aa.isCompilation ? { isCompilation: true } : {}),
       artworkUrl: aa.artwork?.url ?? "",
       artistId: albumArtistId,
       artistArtworkUrl: albumArtistArtworkUrl,
