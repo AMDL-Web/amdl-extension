@@ -15,33 +15,24 @@
     "message": "Open settings"
   },
   "loading": {
-    "message": "Loading…"
+    "message": "Loading"
   },
   "modeZeroConfig": {
     "message": "Zero-config AAC-LC"
   },
-  "modeWrapperChecking": {
-    "message": "Wrapper: checking…"
-  },
-  "modeWrapperRegions": {
-    "message": "Wrapper: $REGIONS$",
+  "modeNativeRegions": {
+    "message": "$CODEC$ · $REGIONS$",
     "placeholders": {
-      "regions": {
+      "codec": {
         "content": "$1"
+      },
+      "regions": {
+        "content": "$2"
       }
     }
   },
-  "modeWrapperNoAccount": {
-    "message": "no account"
-  },
-  "modeWrapperOffline": {
-    "message": "Wrapper: offline"
-  },
-  "wrapperUnreachable": {
-    "message": "Wrapper unreachable"
-  },
   "emptyQueue": {
-    "message": "No downloads yet. Open an album, playlist or song on music.apple.com and click the download button."
+    "message": "No downloads yet. Open an album, playlist or song on music.apple.com and click download."
   },
   "summaryNone": {
     "message": "No downloads"
@@ -143,25 +134,102 @@
     "message": "AMDL Settings"
   },
   "optSubtitle": {
-    "message": "Without a wrapper, AMDL downloads 256 kbps AAC-LC with your logged-in Apple Music session. Configure a wrapper to unlock ALAC, Dolby Atmos and the other FairPlay codecs."
+    "message": "Sign in for Lossless and Dolby Atmos; leave signed out for zero-config 256 kbps AAC-LC."
   },
-  "optWrapperSection": {
-    "message": "Wrapper (optional)"
+  "optAccountSection": {
+    "message": "Apple Account"
   },
-  "optWrapperUrl": {
-    "message": "Wrapper URL"
+  "optAccountSignedOut": {
+    "message": "Not signed in"
   },
-  "optTestConnection": {
-    "message": "Test connection"
+  "optAccountSignedIn": {
+    "message": "Signed in · $REGIONS$",
+    "placeholders": {
+      "regions": {
+        "content": "$1"
+      }
+    }
   },
-  "optWrapperBlankHint": {
-    "message": "Leave blank to use zero-config AAC-LC mode."
+  "optAppleId": {
+    "message": "Apple ID"
   },
-  "optBearerToken": {
-    "message": "Bearer token (optional)"
+  "optPassword": {
+    "message": "Password"
   },
-  "optTokenPlaceholder": {
-    "message": "Stored locally only (never synced)"
+  "optTwoFactorLabel": {
+    "message": "6-digit verification code"
+  },
+  "optTwoFactorHint": {
+    "message": "Enter the 6-digit code sent to your Apple device."
+  },
+  "optVerifyCode": {
+    "message": "Verify"
+  },
+  "optSignIn": {
+    "message": "Sign in"
+  },
+  "optSigningIn": {
+    "message": "Signing in"
+  },
+  "optSignInSuccess": {
+    "message": "Signed in"
+  },
+  "optEnterCredentials": {
+    "message": "Enter your Apple ID and password."
+  },
+  "optDefaultAccount": {
+    "message": "Default"
+  },
+  "optSetDefault": {
+    "message": "Set default"
+  },
+  "optCheckSession": {
+    "message": "Verify"
+  },
+  "optExportSession": {
+    "message": "Export"
+  },
+  "optSignOut": {
+    "message": "Sign out"
+  },
+  "optChecking": {
+    "message": "Checking"
+  },
+  "optSessionActive": {
+    "message": "Active subscription"
+  },
+  "optSessionValid": {
+    "message": "Session valid"
+  },
+  "optSessionNoSub": {
+    "message": "No active subscription"
+  },
+  "optSessionExpired": {
+    "message": "Session expired"
+  },
+  "optAddAccount": {
+    "message": "Add account"
+  },
+  "optImportSession": {
+    "message": "Import session"
+  },
+  "optImportHint": {
+    "message": "Select device.json and session.json, or an exported bundle."
+  },
+  "optImportSuccess": {
+    "message": "Account imported"
+  },
+  "optLoginRelay": {
+    "message": "Login relay"
+  },
+  "optWispUrl": {
+    "message": "Wisp relay URL (login only)"
+  },
+  "optWispDesc": {
+    "message": "Used only during sign-in; all downloads connect directly to Apple."
+  },
+  "optInvalidWispUrl": {
+    "message": "Wisp relay URL must start with wss:// or ws://."
   },
   "optShow": {
     "message": "Show"
@@ -196,11 +264,11 @@
   "optCodecAacLc": {
     "message": "AAC-LC (256 kbps Widevine)"
   },
-  "optCodecHintWrapper": {
-    "message": "Wrapper unlocked: FairPlay codecs and Hi-Res ALAC are enabled."
+  "optCodecHintSignedIn": {
+    "message": "Lossless, Hi-Res ALAC and Dolby Atmos unlocked."
   },
-  "optCodecHintNoWrapper": {
-    "message": "Disabled without a wrapper (downloads 256 kbps AAC-LC)."
+  "optCodecHintZeroConfig": {
+    "message": "Zero-config 256k AAC-LC until signed in."
   },
   "optLanguage": {
     "message": "Catalog language (optional)"
@@ -294,60 +362,7 @@
   "optDefaultsRestored": {
     "message": "Defaults restored"
   },
-  "optEnterUrlFirst": {
-    "message": "Enter a wrapper URL first."
-  },
-  "optRequestingPermission": {
-    "message": "Requesting host permission…"
-  },
-  "optInvalidUrl": {
-    "message": "Invalid wrapper URL."
-  },
-  "optPermissionDenied": {
-    "message": "Host permission denied for $PATTERN$.",
-    "placeholders": {
-      "pattern": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnecting": {
-    "message": "Connecting to $URL$…",
-    "placeholders": {
-      "url": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnected": {
-    "message": "Connected · $READY$ · Regions: $REGIONS$",
-    "placeholders": {
-      "ready": {
-        "content": "$1"
-      },
-      "regions": {
-        "content": "$2"
-      }
-    }
-  },
-  "optReady": {
-    "message": "Ready"
-  },
-  "optNotReady": {
-    "message": "Not ready"
-  },
-  "optNone": {
-    "message": "none"
-  },
-  "optConnectionFailed": {
-    "message": "Connection failed: $ERROR$",
-    "placeholders": {
-      "error": {
-        "content": "$1"
-      }
-    }
-  },
   "optUnknownError": {
-    "message": "unknown error"
+    "message": "Unknown error"
   }
 }

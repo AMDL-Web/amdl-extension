@@ -15,30 +15,21 @@
     "message": "設定を開く"
   },
   "loading": {
-    "message": "読み込み中…"
+    "message": "読み込み中"
   },
   "modeZeroConfig": {
     "message": "設定不要 AAC-LC"
   },
-  "modeWrapperChecking": {
-    "message": "Wrapper：確認中…"
-  },
-  "modeWrapperRegions": {
-    "message": "Wrapper：$REGIONS$",
+  "modeNativeRegions": {
+    "message": "$CODEC$ · $REGIONS$",
     "placeholders": {
-      "regions": {
+      "codec": {
         "content": "$1"
+      },
+      "regions": {
+        "content": "$2"
       }
     }
-  },
-  "modeWrapperNoAccount": {
-    "message": "アカウントなし"
-  },
-  "modeWrapperOffline": {
-    "message": "Wrapper：オフライン"
-  },
-  "wrapperUnreachable": {
-    "message": "Wrapper に接続できません"
   },
   "emptyQueue": {
     "message": "ダウンロードはまだありません。music.apple.com でアルバム・プレイリスト・曲を開き、ダウンロードボタンを押してください。"
@@ -143,25 +134,102 @@
     "message": "AMDL 設定"
   },
   "optSubtitle": {
-    "message": "Wrapper なしでは、ログイン中の Apple Music セッションで 256 kbps AAC-LC をダウンロードします。Wrapper を設定すると ALAC・Dolby Atmos などの FairPlay コーデックが使えます。"
+    "message": "サインインでロスレス・Dolby Atmos に対応。未ログイン時は設定不要の 256 kbps AAC-LC。"
   },
-  "optWrapperSection": {
-    "message": "Wrapper（任意）"
+  "optAccountSection": {
+    "message": "Apple アカウント"
   },
-  "optWrapperUrl": {
-    "message": "Wrapper URL"
+  "optAccountSignedOut": {
+    "message": "未ログイン"
   },
-  "optTestConnection": {
-    "message": "接続テスト"
+  "optAccountSignedIn": {
+    "message": "ログイン済み · $REGIONS$",
+    "placeholders": {
+      "regions": {
+        "content": "$1"
+      }
+    }
   },
-  "optWrapperBlankHint": {
-    "message": "空欄のままにすると設定不要の AAC-LC モードになります。"
+  "optAppleId": {
+    "message": "Apple ID"
   },
-  "optBearerToken": {
-    "message": "Bearer トークン（任意）"
+  "optPassword": {
+    "message": "パスワード"
   },
-  "optTokenPlaceholder": {
-    "message": "この端末にのみ保存（同期しません）"
+  "optTwoFactorLabel": {
+    "message": "6 桁の確認コード"
+  },
+  "optTwoFactorHint": {
+    "message": "Apple デバイスに届いた 6 桁の確認コードを入力してください。"
+  },
+  "optVerifyCode": {
+    "message": "確認"
+  },
+  "optSignIn": {
+    "message": "サインイン"
+  },
+  "optSigningIn": {
+    "message": "サインイン中"
+  },
+  "optSignInSuccess": {
+    "message": "サインインしました"
+  },
+  "optEnterCredentials": {
+    "message": "Apple ID とパスワードを入力してください。"
+  },
+  "optDefaultAccount": {
+    "message": "既定"
+  },
+  "optSetDefault": {
+    "message": "既定に設定"
+  },
+  "optCheckSession": {
+    "message": "確認"
+  },
+  "optExportSession": {
+    "message": "書き出し"
+  },
+  "optSignOut": {
+    "message": "サインアウト"
+  },
+  "optChecking": {
+    "message": "確認中"
+  },
+  "optSessionActive": {
+    "message": "サブスクリプション有効"
+  },
+  "optSessionValid": {
+    "message": "セッション有効"
+  },
+  "optSessionNoSub": {
+    "message": "有効なサブスクリプションなし"
+  },
+  "optSessionExpired": {
+    "message": "セッション期限切れ"
+  },
+  "optAddAccount": {
+    "message": "アカウントを追加"
+  },
+  "optImportSession": {
+    "message": "セッションを読み込む"
+  },
+  "optImportHint": {
+    "message": "device.json と session.json、または書き出しファイルを選択してください。"
+  },
+  "optImportSuccess": {
+    "message": "アカウントを読み込みました"
+  },
+  "optLoginRelay": {
+    "message": "ログインリレー"
+  },
+  "optWispUrl": {
+    "message": "Wisp リレー URL（ログイン時のみ）"
+  },
+  "optWispDesc": {
+    "message": "サインイン時のみ使用し、ダウンロードはすべて Apple へ直接接続します。"
+  },
+  "optInvalidWispUrl": {
+    "message": "Wisp リレー URL は wss:// または ws:// で始まる必要があります。"
   },
   "optShow": {
     "message": "表示"
@@ -196,11 +264,11 @@
   "optCodecAacLc": {
     "message": "AAC-LC（256 kbps Widevine）"
   },
-  "optCodecHintWrapper": {
-    "message": "Wrapper 有効：FairPlay コーデックとハイレゾ ALAC が使えます。"
+  "optCodecHintSignedIn": {
+    "message": "ロスレス・ハイレゾ ALAC・Dolby Atmos が有効です。"
   },
-  "optCodecHintNoWrapper": {
-    "message": "Wrapper がない場合は無効です（256 kbps AAC-LC をダウンロード）。"
+  "optCodecHintZeroConfig": {
+    "message": "未ログイン時は 256k AAC-LC（設定不要）。"
   },
   "optLanguage": {
     "message": "カタログ言語（任意）"
@@ -283,7 +351,7 @@
     "message": "ファイルごとに保存先を確認"
   },
   "optSave": {
-    "message": "設定を保存"
+    "message": "保存"
   },
   "optReset": {
     "message": "デフォルトに戻す"
@@ -293,59 +361,6 @@
   },
   "optDefaultsRestored": {
     "message": "デフォルトに戻しました"
-  },
-  "optEnterUrlFirst": {
-    "message": "先に Wrapper URL を入力してください。"
-  },
-  "optRequestingPermission": {
-    "message": "アクセス権限をリクエスト中…"
-  },
-  "optInvalidUrl": {
-    "message": "Wrapper URL が無効です。"
-  },
-  "optPermissionDenied": {
-    "message": "$PATTERN$ へのアクセス権限が拒否されました。",
-    "placeholders": {
-      "pattern": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnecting": {
-    "message": "$URL$ に接続中…",
-    "placeholders": {
-      "url": {
-        "content": "$1"
-      }
-    }
-  },
-  "optConnected": {
-    "message": "接続済み · $READY$ · リージョン：$REGIONS$",
-    "placeholders": {
-      "ready": {
-        "content": "$1"
-      },
-      "regions": {
-        "content": "$2"
-      }
-    }
-  },
-  "optReady": {
-    "message": "準備完了"
-  },
-  "optNotReady": {
-    "message": "準備中"
-  },
-  "optNone": {
-    "message": "なし"
-  },
-  "optConnectionFailed": {
-    "message": "接続に失敗しました：$ERROR$",
-    "placeholders": {
-      "error": {
-        "content": "$1"
-      }
-    }
   },
   "optUnknownError": {
     "message": "不明なエラー"

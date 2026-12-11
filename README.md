@@ -1,14 +1,17 @@
 # amdl-extension
 
-A lightweight Chrome (Manifest V3) extension that integrates directly into `https://music.apple.com` to download Apple Music tracks and albums in the browser — with no local proxy or `ffmpeg` required.
+A standalone Chrome (Manifest V3) extension that integrates directly into `https://music.apple.com` to download Apple Music songs, albums, and playlists as tagged `.m4a` files — with no external wrapper daemon, no local proxy, no WebAssembly, and no `ffmpeg` required.
 
 ## Features
 
 - **Native-feeling in-page controls on `music.apple.com`**: places icon-only download buttons right next to Apple Music's native library controls in catalog & library album headers, catalog & library playlist headers, song headers, track rows (hover/active reveal with zero row-height shift), and `•••` / right-click context menus (including track rows, page headers, sidebar pins, and `/library/albums` & `/library/recently-added` lockup grids), localised automatically (`zh-Hans`, `zh-Hant`, `ja`, `en`) and theme-matched to light/dark mode.
-- **Zero-config AAC-LC mode (default)**: works out of the box when signed in to `music.apple.com`. Uses your browser session (`MusicKit` / `media-user-token`) + pure-TypeScript Widevine L3 CDM & CENC AES-128-CTR on WebCrypto + pure-TypeScript fMP4→M4A flattening & iTunes tagging to download 256 kbps AAC-LC tracks.
-- **Optional Wrapper mode (full quality unlocked)**: configure a wrapper endpoint (e.g. `http://wrapper.lan`, with optional Bearer token) in Extension Options to unlock codec/quality selection (`alac` up to 24-bit/192 kHz, `aac`, `aac-binaural`, `aac-downmix`, `ec3` Dolby Atmos, `ac3`, and `aac-lc` fallback). Negotiates compact 119-byte `/key?format=aes128cbc` keys with `native-lite` (and algebraically extracts + 3-block self-verifies AES-128-CBC keys from legacy x86 wrapper templates), then decrypts via native WebCrypto `SubtleCrypto` AES-128-CBC — zero WebAssembly, zero Web Workers, and no `'wasm-unsafe-eval'` CSP.
-- **Rich metadata & naming**: embeds iTunes tags (`©nam`, `©ART`, `©alb`, `aART`, `©wrt`, `trkn`, `disk`, `rtng`, `plID`, `atID`, `----` custom tags), cover art (`covr`), and line- or word-timed LRC lyrics (`©lyr`, with optional translation/pronunciation) with separate customizable templates for albums/songs (`Apple Music/{albumArtist}/{album}/{songNumber:02}. {title}.m4a`) and playlists (`Apple Music/Playlists/{playlistName}/{playlistIndex:02}. {title}.m4a`, while keeping each track's real album tags).
-- **Extension popup & options**: inspect active/queued downloads, cancel or retry individual jobs, test wrapper connectivity & regions, and tune quality, lyrics, cover, concurrency, and filename templates.
+- **Zero-config AAC-LC mode (default)**: works out of the box when signed in to `music.apple.com`. Uses your browser session (`MusicKit` / `media-user-token`) + pure-TypeScript Widevine L3 CDM & CENC AES-128-CTR on WebCrypto to download 256 kbps AAC-LC tracks.
+- **Standalone Native Apple ID sign-in (Lossless, Hi-Res ALAC & Dolby Atmos)**: sign in directly in Extension Settings with your Apple ID (supporting 6-digit 2FA, multi-account regions, and `device.json` / `session.json` import/export) powered by [`amcore-hiro-ts`](https://github.com/SyngUp/amcore-hiro-ts).
+  - Unlocks `alac` (up to 24-bit/192 kHz Hi-Res), `aac`, `aac-binaural`, `aac-downmix`, `ec3` (Dolby Atmos), `ac3`, and `aac-lc` fallback.
+  - **Login-only Wisp relay**: a zero-knowledge Wisp v1 TCP relay (default `wss://wisp.amdl.dev/wisp/`, customizable in Settings) is used **only** during Apple ID sign-in/provisioning (for Apple's private GSA root CA and manual `302` / `Set-Cookie` handling) and closed immediately afterward. All post-login dispatch, FairPlay SPC/CKC key exchange, lyrics, covers, and audio downloads connect directly to Apple servers from Chrome.
+  - **Hardware-accelerated FairPlay decryption**: decrypts FairPlay samples in place via batched WebCrypto `SubtleCrypto` AES-128-CBC (>1 GB/s, zero WebAssembly, zero Web Workers).
+- **AMDL-aligned progressive faststart M4A & tagging**: powered by `amcore-hiro-ts/mp4` (`ftyp -> moov -> free(16 KiB) -> mdat` faststart layout, ALAC terminator repair & escape-frame concealment, Sound Check `ludt`, `sgpd`/`sbgp`, `elst`, full iTunes/freeform tags including sort tags, `ISRC`, `UPC`, `LABEL`, `PERFORMER`, `RELEASETIME`, `ARTISTS`, `ALBUMARTISTS`, `cnID`, embedded cover art `covr`, and line- or word-timed LRC lyrics `©lyr`).
+- **Extension popup & options**: inspect active/queued downloads, cancel or retry individual jobs, manage signed-in Apple accounts, and tune quality, lyrics, cover, concurrency, and filename templates.
 
 ## Install
 
@@ -35,19 +38,19 @@ pnpm build
 
 ## Usage
 
-### Zero-config (No Wrapper)
+### Zero-config (No Sign-In Needed)
 
 1. Sign in to `https://music.apple.com`.
 2. Navigate to any catalog album, library album (`/library/albums/...`), catalog playlist, library playlist (`/library/playlist/...`), song page, or library grid (`/library/albums`, `/library/recently-added`).
 3. Click the circular **Download** icon next to the Add to Library button (header), hover a track row to click its row download icon, or open any `•••` / right-click context menu and choose **Download** / **Download album** / **Download playlist**.
-4. Track progress in the subtle progress ring or the extension popup; files save directly via Chrome's download manager. Note: user-uploaded library tracks without an Apple Music catalog match are skipped and reported.
+4. Track progress in the subtle progress ring or the extension popup; files save directly via Chrome's download manager.
 
-### Wrapper Mode (ALAC / Atmos / FairPlay)
+### Standalone Native Mode (ALAC / Hi-Res / Dolby Atmos)
 
-1. Open the extension's **Options** page (via popup ⚙ button or `chrome://extensions`).
-2. Enter your **Wrapper URL** (e.g. `http://wrapper.lan`) and optional **Bearer Token**.
-3. Click **Test connection** and approve the host permission prompt for that wrapper origin.
-4. Select your preferred codec (`ALAC`, `AAC`, `Dolby Atmos`, etc.), ALAC caps, lyrics/cover preferences, and click **Save Settings**.
+1. Open the extension's **Options** page (via popup settings icon or `chrome://extensions`).
+2. Sign in with your **Apple ID** and password (enter the 6-digit 2FA code if prompted), or click **Import session** to reuse an existing Hiro / AMDL `device.json` + `session.json` pair without consuming another Apple device slot.
+3. Optionally customize the **Login relay** (Wisp v1 URL; defaults to `wss://wisp.amdl.dev/wisp/` and is used strictly during sign-in).
+4. Select your preferred codec (`ALAC`, `Dolby Atmos`, `AAC`, etc.), ALAC sample rate / bit depth caps, lyrics/cover preferences, and click **Save settings**.
 
 ## Development & Tests
 
@@ -60,26 +63,26 @@ pnpm package   # release/amdl-extension-v<version>.zip + SHA256SUMS
 
 ### Node Reference CLI
 
-The chrome-free `src/core/` pipeline can also be invoked directly from Node (v22.18+ / v26+) for verification against a wrapper:
+The chrome-free `src/core/` pipeline can also be invoked directly from Node (v22.18+ / v26+) using an existing `device.json` + `session.json` directory:
 
 ```bash
 node scripts/cli.ts \
-  --id "https://music.apple.com/cn/album/1580904295?i=1580904297" \
+  --id "https://music.apple.com/jp/album/1760452190?i=1760452193" \
   --codec alac \
-  --wrapper http://wrapper.lan \
+  --account-dir /path/to/account-dir \
   --out /tmp/amdl-ts-cli
 ```
 
 ## Architecture & Privacy Notes
 
-- See [docs/DESIGN.md](docs/DESIGN.md) and [docs/HANDOFF.md](docs/HANDOFF.md) for the full architecture, transport verification, and benchmarks.
-- Apple session tokens (`developerToken`, `media-user-token`) are held strictly in offscreen memory and are never logged or persisted to storage.
-- Optional wrapper bearer tokens are stored only in `chrome.storage.local` (never `chrome.storage.sync`).
+- Native Apple Music account credentials (`device` + `session`) are stored locally in extension IndexedDB (`amdl-extension-native`) and are never synced or sent to third-party servers.
+- During sign-in, TLS 1.3 runs end-to-end in TypeScript over the Wisp v1 TCP relay (`amcore-hiro-ts/net`), so the relay only sees opaque TLS ciphertext and cannot read your Apple ID, password, cookies, or tokens; the WebSocket closes immediately when sign-in completes.
+- Web page tokens (`developerToken`, `media-user-token`) are held strictly in offscreen memory and are never logged or persisted.
 
 ## License
 
 Licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
 
 Third-party attributions:
-- Pure-TypeScript x86_64 FairPlay round-chain used for legacy template key extraction, 3-block self-verification, and fallback (`src/core/fairplay/x86-rounds.ts`) translated from `AMDL-Web/amcore-go/fairplay` / `github.com/WorldObservationLog/Temari` (`bindings/go@v0.5.1`, MIT License — see `third_party/temari/LICENSE`).
+- Native Apple Music auth, FairPlay SPC/CKC, Wisp/TLS 1.3, and AMDL-aligned progressive M4A muxing/tagging powered by [`SyngUp/amcore-hiro-ts`](https://github.com/SyngUp/amcore-hiro-ts) (AGPL-3.0).
 - Widevine L3 CDM / WVD protocol port in `src/core/widevine/` adapted from `github.com/iyear/gowidevine` (`v0.1.3`, GPL-3.0).

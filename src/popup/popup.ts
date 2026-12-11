@@ -1,4 +1,7 @@
-import type { JobSnapshot, TestWrapperResponse } from "../shared/messages.ts";
+import type {
+  JobSnapshot,
+  NativeStatusResponse,
+} from "../shared/messages.ts";
 import { applyI18n, t } from "../shared/i18n.ts";
 import { loadSettings } from "../shared/settings.ts";
 
@@ -53,19 +56,22 @@ function localiseNote(note: string): string {
   if (note === "song has no lyrics") return t("noteNoLyrics");
   if (
     note.startsWith("no lyrics found") ||
-    note.startsWith("the wrapper found no lyrics") ||
     note.startsWith("lyrics fetch returned an empty")
   ) {
     return t("noteLyricsNotFound");
   }
-  if (note.startsWith("lyrics left out") || note.startsWith("lyrics conversion failed")) {
+  if (
+    note.startsWith("lyrics left out") ||
+    note.startsWith("lyrics conversion failed")
+  ) {
     return `${t("noteLyricsFailed")} (${note.replace(/^[^:]*:\s*/, "")})`;
   }
   if (note.startsWith("cover left out")) {
     return `${t("noteCoverFailed")} (${note.replace(/^[^:]*:\s*/, "")})`;
   }
   const fb = /^codec (\S+) unavailable; fell back to (\S+)$/.exec(note);
-  if (fb) return t("noteCodecFallback", fb[1]!.toUpperCase(), fb[2]!.toUpperCase());
+  if (fb)
+    return t("noteCodecFallback", fb[1]!.toUpperCase(), fb[2]!.toUpperCase());
   if (/not available in the Apple Music catalog/i.test(note)) {
     return t("noteSkippedUnavailable");
   }
@@ -173,7 +179,9 @@ function renderJobs(): void {
 }
 
 queueList.addEventListener("click", (ev) => {
-  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
+  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(
+    "button[data-act]",
+  );
   if (!btn) return;
   const act = btn.dataset.act;
   const jobId = btn.dataset.id;
@@ -200,6 +208,11 @@ optionsBtn.addEventListener("click", () => {
   void chrome.runtime.openOptionsPage();
 });
 
+modeBadge.addEventListener("click", () => {
+  void chrome.runtime.openOptionsPage();
+});
+modeBadge.style.cursor = "pointer";
+
 chrome.runtime.onMessage.addListener((msg: unknown) => {
   if (!msg || typeof msg !== "object") return false;
   const m = msg as { type?: string; job?: JobSnapshot };
@@ -211,7 +224,7 @@ chrome.runtime.onMessage.addListener((msg: unknown) => {
 });
 
 async function init(): Promise<void> {
-  const [settings, jobsResp] = await Promise.all([
+  const [settings, jobsResp, nativeResp] = await Promise.all([
     loadSettings(),
     chrome.runtime
       .sendMessage({ type: "get-jobs" })
@@ -219,6 +232,9 @@ async function init(): Promise<void> {
       ok?: boolean;
       jobs?: JobSnapshot[];
     }>,
+    chrome.runtime
+      .sendMessage({ type: "get-native-status" })
+      .catch(() => ({ ok: false, accounts: [] })) as Promise<NativeStatusResponse>,
   ]);
 
   if (jobsResp?.ok && Array.isArray(jobsResp.jobs)) {
@@ -226,32 +242,22 @@ async function init(): Promise<void> {
   }
   renderJobs();
 
-  if (!settings.wrapperUrl) {
+  const accounts = nativeResp?.ok ? nativeResp.accounts ?? [] : [];
+  if (accounts.length === 0) {
     modeBadge.textContent = t("modeZeroConfig");
     modeBadge.className = "badge";
     return;
   }
 
-  modeBadge.textContent = t("modeWrapperChecking");
-  const test = (await chrome.runtime
-    .sendMessage({
-      type: "test-wrapper",
-      address: settings.wrapperUrl,
-      token: settings.wrapperToken,
-    })
-    .catch(() => ({ ok: false, error: "unreachable" }))) as TestWrapperResponse;
-
-  if (test?.ok && test.status) {
-    const regions = test.status.regions.length
-      ? test.status.regions.join(", ")
-      : t("modeWrapperNoAccount");
-    modeBadge.textContent = t("modeWrapperRegions", regions);
-    modeBadge.className = test.status.ready ? "badge ok" : "badge err";
-  } else {
-    modeBadge.textContent = t("modeWrapperOffline");
-    modeBadge.className = "badge err";
-    modeBadge.title = test?.error || t("wrapperUnreachable");
-  }
+  const regions = Array.from(
+    new Set(accounts.map((a) => a.country.toUpperCase())),
+  ).join(", ");
+  modeBadge.textContent = t(
+    "modeNativeRegions",
+    settings.codec.toUpperCase(),
+    regions,
+  );
+  modeBadge.className = "badge ok";
 }
 
 applyI18n();

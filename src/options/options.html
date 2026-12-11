@@ -10,41 +10,98 @@
     <div class="container">
       <header class="page-header">
         <h1><svg class="mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0a0a0a"/><rect x="6.5" y="13" width="4" height="12" rx="2" fill="#fb7185"/><rect x="11.8" y="7" width="4" height="18" rx="2" fill="#fbbf24"/><rect x="17.1" y="16" width="4" height="9" rx="2" fill="#34d399"/><rect x="22.4" y="10" width="4" height="15" rx="2" fill="#818cf8"/><rect x=".5" y=".5" width="31" height="31" rx="7.5" fill="none" stroke="#ffffff" stroke-opacity="0.2"/></svg><span data-i18n="optHeading">AMDL Settings</span></h1>
-        <p class="subtitle" data-i18n="optSubtitle"></p>
+        <p class="subtitle" data-i18n="optSubtitle">Sign in for Lossless and Dolby Atmos; leave signed out for zero-config 256 kbps AAC-LC.</p>
       </header>
 
-      <form id="settings-form">
-        <section class="card">
-          <h2 data-i18n="optWrapperSection">Wrapper (optional)</h2>
-          <div class="field">
-            <label for="wrapper-url" data-i18n="optWrapperUrl">Wrapper URL</label>
-            <div class="row">
+      <section class="card" id="account-card">
+        <div class="card-head">
+          <h2 data-i18n="optAccountSection">Apple Account</h2>
+          <span id="account-summary" class="head-status" data-i18n="optAccountSignedOut">Not signed in</span>
+        </div>
+
+        <div id="accounts-list" class="account-list" hidden></div>
+
+        <div id="signin-panel" class="signin-panel">
+          <div class="grid-2">
+            <div class="field">
+              <label for="apple-email" data-i18n="optAppleId">Apple ID</label>
               <input
-                id="wrapper-url"
-                type="text"
-                placeholder="http://wrapper.lan"
-                autocomplete="off"
+                id="apple-email"
+                type="email"
+                placeholder="name@example.com"
+                autocomplete="username"
                 spellcheck="false"
               />
-              <button id="test-wrapper" type="button" class="btn secondary" data-i18n="optTestConnection">Test connection</button>
             </div>
-            <p id="wrapper-status" class="hint" data-i18n="optWrapperBlankHint">Leave blank to use zero-config AAC-LC mode.</p>
+            <div class="field">
+              <label for="apple-password" data-i18n="optPassword">Password</label>
+              <div class="input-eye">
+                <input
+                  id="apple-password"
+                  type="password"
+                  autocomplete="current-password"
+                />
+                <button
+                  id="toggle-password"
+                  type="button"
+                  class="eye-btn"
+                  aria-label="Show password"
+                  data-i18n-aria-label="optShow"
+                  data-i18n-title="optShow"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="field">
-            <label for="wrapper-token" data-i18n="optBearerToken">Bearer token (optional)</label>
+          <div id="tfa-row" class="field tfa-row" hidden>
+            <label for="apple-2fa" data-i18n="optTwoFactorLabel">6-digit verification code</label>
             <div class="row">
               <input
-                id="wrapper-token"
-                type="password"
-                placeholder="Stored locally only (never synced)" data-i18n-placeholder="optTokenPlaceholder"
-                autocomplete="off"
+                id="apple-2fa"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                placeholder="000000"
+                autocomplete="one-time-code"
+                spellcheck="false"
               />
-              <button id="toggle-token" type="button" class="btn secondary" data-i18n="optShow">Show</button>
+              <button id="submit-2fa-btn" type="button" class="btn primary" data-i18n="optVerifyCode">Verify</button>
+              <button id="cancel-login-btn" type="button" class="btn secondary" data-i18n="cancel">Cancel</button>
             </div>
           </div>
-        </section>
 
+          <div class="signin-actions">
+            <button id="signin-btn" type="button" class="btn primary" data-i18n="optSignIn">Sign in</button>
+            <button id="close-signin-btn" type="button" class="btn secondary" data-i18n="cancel" hidden>Cancel</button>
+            <span id="login-status" class="status-inline" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="weak-links">
+          <button id="toggle-add-account" type="button" class="link-btn" data-i18n="optAddAccount" hidden>Add another account</button>
+          <button id="import-session-btn" type="button" class="link-btn" data-i18n="optImportSession">Import session</button>
+          <button id="toggle-relay-btn" type="button" class="link-btn" data-i18n="optLoginRelay">Login relay</button>
+          <input id="import-files" type="file" accept=".json,application/json" multiple hidden />
+        </div>
+
+        <div id="relay-panel" class="relay-panel" hidden>
+          <div class="field">
+            <label for="wisp-url" data-i18n="optWispUrl">Wisp relay URL (login only)</label>
+            <p class="field-desc" data-i18n="optWispDesc">Used only during sign-in; all downloads connect directly to Apple.</p>
+            <input
+              id="wisp-url"
+              type="text"
+              placeholder="wss://wisp.amdl.dev/wisp/"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+        </div>
+      </section>
+
+      <form id="settings-form">
         <section class="card">
           <h2 data-i18n="optAudioSection">Audio &amp; quality</h2>
           <div class="grid-2">
