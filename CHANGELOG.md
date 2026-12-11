@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/AMDL-Web/amdl-extension/compare/v0.1.2...v0.9.0) (2026-12-11)
+
+
+### Features
+
+* **core:** switch to standalone amcore-hiro-ts core with login-only Wisp relay ([300981d](https://github.com/AMDL-Web/amdl-extension/commit/300981dd9e75f511f8da04717fa97a30fbf14fd0))
+* standalone amcore-hiro-ts core, in-repo Wisp relay, and redesigned UI (v0.9.0) ([58ecca5](https://github.com/AMDL-Web/amdl-extension/commit/58ecca5cf5111100d30f838fbbc40816c2e8c811))
+* **ui:** replace wrapper settings with standalone Apple ID sign-in and 2FA UI ([0343084](https://github.com/AMDL-Web/amdl-extension/commit/0343084e0fddce416693aac0be7b1dc1403c2848))
+* **wisp:** move wisp-amdl Cloudflare Worker relay into repo ([e02f6a6](https://github.com/AMDL-Web/amdl-extension/commit/e02f6a6f21b14bee02d720e6ced36b493849891f))
+
+
+### Refactoring
+
+* **popup:** refine popup layout with hairline rows and tabular metrics ([ea546e0](https://github.com/AMDL-Web/amdl-extension/commit/ea546e033485dd5256289d0c0e11ab839f5faeed))
+
 ## [0.1.2](https://github.com/AMDL-Web/amdl-extension/compare/v0.1.1...v0.1.2) (2026-12-06)
 
 
