@@ -50,7 +50,7 @@ const relayPanelEl = $<HTMLDivElement>("relay-panel");
 const wispUrlEl = $<HTMLInputElement>("wisp-url");
 
 const codecEl = $<HTMLSelectElement>("codec");
-const codecHintEl = $<HTMLParagraphElement>("codec-hint");
+const codecHintEl = $<HTMLSpanElement>("codec-hint");
 const languageEl = $<HTMLInputElement>("language");
 const maxRateEl = $<HTMLSelectElement>("max-sample-rate");
 const maxDepthEl = $<HTMLSelectElement>("max-bit-depth");
@@ -70,14 +70,23 @@ const playlistFilenameTemplateEl = $<HTMLInputElement>(
 const playlistTemplatePreviewEl = $<HTMLParagraphElement>(
   "playlist-template-preview",
 );
-const concurrencyEl = $<HTMLInputElement>("concurrency");
+const concurrencyGroupEl = $<HTMLDivElement>("concurrency-group");
+const concurrencyButtons = Array.from(
+  concurrencyGroupEl.querySelectorAll<HTMLButtonElement>(".seg-btn"),
+);
 const saveAsEl = $<HTMLInputElement>("save-as");
 const resetBtn = $<HTMLButtonElement>("reset-btn");
-const saveToastEl = $<HTMLSpanElement>("save-toast");
+const saveToastEl = $<HTMLDivElement>("save-toast");
 
 let accounts: NativeAccountInfo[] = [];
 let loginState: LoginFlowState = { status: "idle" };
 let addingAccount = false;
+let currentConcurrency = 4;
+let initialized = false;
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let saveQueue: Promise<void> = Promise.resolve();
+let lastSavedSnapshot = "";
 const checkResults = new Map<string, { text: string; ok: boolean }>();
 
 function escapeHtml(s: string): string {
@@ -86,6 +95,28 @@ function escapeHtml(s: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function setDrawerOpen(el: HTMLElement, open: boolean): void {
+  el.classList.toggle("is-collapsed", !open);
+  el.setAttribute("aria-hidden", String(!open));
+  for (const ctrl of el.querySelectorAll<HTMLElement>(
+    "input, button, select",
+  )) {
+    if (open) {
+      ctrl.removeAttribute("tabindex");
+    } else {
+      ctrl.setAttribute("tabindex", "-1");
+    }
+  }
+}
+
+function setConcurrencyValue(value: number): void {
+  currentConcurrency = Math.min(4, Math.max(1, Math.round(value) || 4));
+  for (const btn of concurrencyButtons) {
+    const selected = Number(btn.dataset.value) === currentConcurrency;
+    btn.setAttribute("aria-checked", String(selected));
+  }
 }
 
 function hasSignedInAccount(): boolean {
@@ -101,6 +132,7 @@ function syncDisabledStates(): void {
   codecHintEl.textContent = signedIn
     ? t("optCodecHintSignedIn")
     : t("optCodecHintZeroConfig");
+  codecHintEl.className = signedIn ? "head-status ok" : "head-status";
 
   lyricsTimingEl.disabled = !embedLyricsEl.checked;
   lyricsTransEl.disabled = !embedLyricsEl.checked;
@@ -186,7 +218,7 @@ function renderAccounts(): void {
     loginState.status === "authenticating" ||
     loginState.status === "2fa-required";
   const showSignin = !signedIn || addingAccount || inProgress;
-  signinPanelEl.hidden = !showSignin;
+  setDrawerOpen(signinPanelEl, showSignin);
   toggleAddAccountBtn.hidden = !signedIn || showSignin;
   closeSigninBtn.hidden = !signedIn || inProgress;
 
@@ -237,7 +269,7 @@ function renderLoginState(): void {
 function populateForm(s: ExtensionSettings): void {
   wispUrlEl.value = s.wispUrl;
   if (s.wispUrl) {
-    relayPanelEl.hidden = false;
+    setDrawerOpen(relayPanelEl, true);
   }
   codecEl.value = s.codec;
   languageEl.value = s.language;
@@ -253,7 +285,7 @@ function populateForm(s: ExtensionSettings): void {
   coverFormatEl.value = s.coverFormat;
   filenameTemplateEl.value = s.filenameTemplate;
   playlistFilenameTemplateEl.value = s.playlistFilenameTemplate;
-  concurrencyEl.value = String(s.concurrency);
+  setConcurrencyValue(s.concurrency);
   saveAsEl.checked = s.saveAs;
   syncDisabledStates();
   updateTemplatePreview();
@@ -283,18 +315,27 @@ function readForm(): ExtensionSettings {
     coverFormat: coverFormatEl.value as CoverFormat,
     filenameTemplate: filenameTemplateEl.value.trim(),
     playlistFilenameTemplate: playlistFilenameTemplateEl.value.trim(),
-    concurrency: Number.parseInt(concurrencyEl.value, 10) || 4,
+    concurrency: currentConcurrency,
     saveAs: saveAsEl.checked,
     language: languageEl.value.trim(),
   };
 }
 
 function showToast(msg: string, isErr = false): void {
+  if (toastTimer !== undefined) {
+    clearTimeout(toastTimer);
+    toastTimer = undefined;
+  }
   saveToastEl.textContent = msg;
-  saveToastEl.className = isErr ? "toast err" : "toast";
-  setTimeout(() => {
-    if (saveToastEl.textContent === msg) saveToastEl.textContent = "";
-  }, 3500);
+  saveToastEl.className = isErr ? "toast visible err" : "toast visible";
+  toastTimer = setTimeout(
+    () => {
+      if (saveToastEl.textContent === msg) {
+        saveToastEl.classList.remove("visible");
+      }
+    },
+    isErr ? 3500 : 1800,
+  );
 }
 
 togglePasswordBtn.addEventListener("click", () => {
@@ -322,8 +363,9 @@ closeSigninBtn.addEventListener("click", () => {
 });
 
 toggleRelayBtn.addEventListener("click", () => {
-  relayPanelEl.hidden = !relayPanelEl.hidden;
-  if (!relayPanelEl.hidden) {
+  const nextOpen = relayPanelEl.classList.contains("is-collapsed");
+  setDrawerOpen(relayPanelEl, nextOpen);
+  if (nextOpen) {
     wispUrlEl.focus();
   }
 });
@@ -552,55 +594,157 @@ importFilesEl.addEventListener("change", () => {
   })();
 });
 
-form.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  void (async () => {
+function persistSettings(opts?: {
+  normalizeInputs?: boolean;
+  silentError?: boolean;
+}): Promise<void> {
+  if (!initialized) return Promise.resolve();
+  if (autoSaveTimer !== undefined) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = undefined;
+  }
+  const normalizeInputs = opts?.normalizeInputs ?? false;
+  const silentError = opts?.silentError ?? false;
+
+  saveQueue = saveQueue.then(async () => {
     let settings: ExtensionSettings;
     try {
       settings = readForm();
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : t("optInvalidWispUrl"),
-        true,
-      );
+      if (!silentError) {
+        showToast(
+          err instanceof Error ? err.message : t("optInvalidWispUrl"),
+          true,
+        );
+      }
+      return;
+    }
+    const snapshot = JSON.stringify(settings);
+    if (snapshot === lastSavedSnapshot) {
+      if (normalizeInputs && document.activeElement !== wispUrlEl) {
+        wispUrlEl.value = settings.wispUrl;
+      }
       return;
     }
     const saved = await saveSettings(settings);
-    populateForm(saved);
+    lastSavedSnapshot = JSON.stringify(saved);
+    if (normalizeInputs) {
+      if (document.activeElement !== wispUrlEl) {
+        wispUrlEl.value = saved.wispUrl;
+      }
+      if (document.activeElement !== languageEl) {
+        languageEl.value = saved.language;
+      }
+      if (document.activeElement !== filenameTemplateEl) {
+        filenameTemplateEl.value = saved.filenameTemplate;
+      }
+      if (document.activeElement !== playlistFilenameTemplateEl) {
+        playlistFilenameTemplateEl.value = saved.playlistFilenameTemplate;
+      }
+      updateTemplatePreview();
+    }
     await chrome.runtime
       .sendMessage({ type: "settings-updated", settings: saved })
       .catch(() => {});
     showToast(t("optSaved"));
-  })();
+  });
+  return saveQueue;
+}
+
+function scheduleAutoSave(): void {
+  if (!initialized) return;
+  if (autoSaveTimer !== undefined) {
+    clearTimeout(autoSaveTimer);
+  }
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = undefined;
+    void persistSettings({ silentError: true });
+  }, 400);
+}
+
+form.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  void persistSettings({ normalizeInputs: true, silentError: false });
 });
 
 resetBtn.addEventListener("click", () => {
-  void (async () => {
+  if (autoSaveTimer !== undefined) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = undefined;
+  }
+  saveQueue = saveQueue.then(async () => {
     const saved = await saveSettings(DEFAULT_SETTINGS);
+    lastSavedSnapshot = JSON.stringify(saved);
     populateForm(saved);
     await chrome.runtime
       .sendMessage({ type: "settings-updated", settings: saved })
       .catch(() => {});
     showToast(t("optDefaultsRestored"));
-  })();
+  });
 });
 
 for (const el of [
   codecEl,
+  maxRateEl,
+  maxDepthEl,
+  fallbackEl,
   embedLyricsEl,
+  lyricsTimingEl,
+  lyricsTransEl,
+  lyricsPronEl,
   embedCoverEl,
+  coverSizeEl,
+  coverFormatEl,
+  saveAsEl,
+]) {
+  el.addEventListener("change", () => {
+    syncDisabledStates();
+    updateTemplatePreview();
+    void persistSettings();
+  });
+}
+
+concurrencyGroupEl.addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".seg-btn");
+  if (!btn) return;
+  const next = Number(btn.dataset.value);
+  if (!Number.isFinite(next) || next === currentConcurrency) return;
+  setConcurrencyValue(next);
+  void persistSettings();
+});
+
+for (const el of [
+  wispUrlEl,
+  languageEl,
   filenameTemplateEl,
   playlistFilenameTemplateEl,
 ]) {
   el.addEventListener("input", () => {
-    syncDisabledStates();
     updateTemplatePreview();
+    scheduleAutoSave();
   });
   el.addEventListener("change", () => {
-    syncDisabledStates();
     updateTemplatePreview();
+    void persistSettings({ normalizeInputs: true, silentError: false });
+  });
+  el.addEventListener("blur", () => {
+    if (autoSaveTimer !== undefined) {
+      void persistSettings({ normalizeInputs: true, silentError: false });
+    }
   });
 }
+
+window.addEventListener("pagehide", () => {
+  if (autoSaveTimer !== undefined) {
+    void persistSettings({ silentError: true });
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && autoSaveTimer !== undefined) {
+    void persistSettings({ silentError: true });
+  }
+});
 
 chrome.runtime.onMessage.addListener((msg: unknown) => {
   if (!msg || typeof msg !== "object") return false;
@@ -629,5 +773,7 @@ void Promise.all([
     loginState = status.loginState ?? { status: "idle" };
   }
   populateForm(settings);
+  lastSavedSnapshot = JSON.stringify(settings);
+  initialized = true;
   renderLoginState();
 });

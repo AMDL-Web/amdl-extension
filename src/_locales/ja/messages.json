@@ -286,7 +286,7 @@
     "message": "ALAC 最大ビット深度"
   },
   "optFallback": {
-    "message": "コーデックがない場合にフォールバック"
+    "message": "コーデックがない場合は AAC にフォールバック"
   },
   "optLyricsSection": {
     "message": "歌詞とカバーアート"
@@ -345,7 +345,7 @@
     }
   },
   "optConcurrency": {
-    "message": "同時ダウンロード数（1–4）"
+    "message": "同時ダウンロード数"
   },
   "optSaveAs": {
     "message": "ファイルごとに保存先を確認"
@@ -357,7 +357,7 @@
     "message": "デフォルトに戻す"
   },
   "optSaved": {
-    "message": "設定を保存しました"
+    "message": "保存済み"
   },
   "optDefaultsRestored": {
     "message": "デフォルトに戻しました"

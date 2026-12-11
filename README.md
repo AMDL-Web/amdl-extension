@@ -50,7 +50,7 @@ pnpm build
 1. Open the extension's **Options** page (via popup settings icon or `chrome://extensions`).
 2. Sign in with your **Apple ID** and password (enter the 6-digit 2FA code if prompted), or click **Import session** to reuse an existing Hiro / AMDL `device.json` + `session.json` pair without consuming another Apple device slot.
 3. Optionally customize the **Login relay** (Wisp v1 URL; defaults to `wss://wisp.amdl.dev/wisp/` and is used strictly during sign-in).
-4. Select your preferred codec (`ALAC`, `Dolby Atmos`, `AAC`, etc.), ALAC sample rate / bit depth caps, lyrics/cover preferences, and click **Save settings**.
+4. Select your preferred codec (`ALAC`, `Dolby Atmos`, `AAC`, etc.), ALAC sample rate / bit depth caps, and lyrics/cover preferences (settings save automatically).
 
 ## Development & Tests
 
