@@ -354,13 +354,51 @@ async function runJob(job: InternalJob): Promise<void> {
     const safetyTimer = setTimeout(() => revokeBlobUrl(blobUrl), 10 * 60 * 1000);
     activeBlobUrls.set(blobUrl, safetyTimer);
 
-    const saveResp = (await chrome.runtime.sendMessage({
-      type: "offscreen-save-blob",
-      jobId: job.snapshot.jobId,
-      blobUrl,
-      filename: result.fileName,
-      saveAs: settings.saveAs,
-    })) as { ok?: boolean; error?: string };
+    let saveResp: { ok?: boolean; error?: string } | undefined;
+    if (!settings.saveAs && typeof document !== "undefined" && document.body) {
+      // Register the intended full relative path in the service worker first,
+      // then trigger an <a download="<basename>"> download from this offscreen
+      // document. Chromium sets DownloadItem.filename from the `download`
+      // attribute (e.g. "01. Title.m4a") instead of the raw blob UUID, while our
+      // SW `onDeterminingFilename` listener upgrades it to the full configured
+      // template path. Even if another extension installed later overrides
+      // `onDeterminingFilename`, Chrome still preserves the `.m4a` track
+      // filename rather than falling back to a bare UUID.
+      const regResp = (await chrome.runtime.sendMessage({
+        type: "offscreen-register-blob",
+        jobId: job.snapshot.jobId,
+        blobUrl,
+        filename: result.fileName,
+      })) as { ok?: boolean; error?: string };
+      if (!regResp?.ok) {
+        revokeBlobUrl(blobUrl);
+        throw new Error(regResp?.error || "failed to register blob download");
+      }
+
+      const basename = result.fileName.split("/").pop() || "track.m4a";
+      const anchor = document.createElement("a");
+      anchor.href = blobUrl;
+      anchor.download = basename;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+
+      saveResp = (await chrome.runtime.sendMessage({
+        type: "offscreen-await-blob-download",
+        jobId: job.snapshot.jobId,
+        blobUrl,
+        filename: result.fileName,
+      })) as { ok?: boolean; error?: string };
+    } else {
+      saveResp = (await chrome.runtime.sendMessage({
+        type: "offscreen-save-blob",
+        jobId: job.snapshot.jobId,
+        blobUrl,
+        filename: result.fileName,
+        saveAs: settings.saveAs,
+      })) as { ok?: boolean; error?: string };
+    }
 
     if (!saveResp?.ok) {
       revokeBlobUrl(blobUrl);

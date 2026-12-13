@@ -10,6 +10,29 @@ export interface DownloadFilenameItem {
 }
 
 /**
+ * Returns true when a Chrome DownloadItem belongs to this extension: either
+ * initiated via `chrome.downloads.download` (`byExtensionId === ownExtensionId`)
+ * or triggered via an `<a download>` anchor from this extension's own
+ * `blob:chrome-extension://<ownExtensionId>/` origin (where `byExtensionId` is
+ * omitted by Chromium).
+ */
+export function isOwnDownloadItem(
+  item: DownloadFilenameItem,
+  ownExtensionId: string,
+): boolean {
+  if (!ownExtensionId) return false;
+  if (item.byExtensionId === ownExtensionId) return true;
+  if (
+    !item.byExtensionId &&
+    typeof item.url === "string" &&
+    item.url.startsWith(`blob:chrome-extension://${ownExtensionId}/`)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Tracks pending extension-initiated blob downloads so `chrome.downloads.onDeterminingFilename`
  * can assert the intended relative path & `.m4a` extension even when another installed
  * extension registers an `onDeterminingFilename` listener (Chromium bug 40706258 / 40146766).
@@ -29,6 +52,10 @@ export class DownloadFilenameRegistry {
     const cleanFilename = filename.trim();
     if (!blobUrl || !cleanFilename) return;
     this.byUrl.set(blobUrl, { filename: cleanFilename, conflictAction });
+  }
+
+  hasPendingUrl(blobUrl: string): boolean {
+    return this.byUrl.has(blobUrl);
   }
 
   bindDownloadId(blobUrl: string, downloadId: number): void {
@@ -57,7 +84,7 @@ export class DownloadFilenameRegistry {
     item: DownloadFilenameItem,
     ownExtensionId: string,
   ): DownloadFilenameSuggestion | null {
-    if (!ownExtensionId || item.byExtensionId !== ownExtensionId) {
+    if (!isOwnDownloadItem(item, ownExtensionId)) {
       return null;
     }
     const byIdEntry = this.byId.get(item.id);

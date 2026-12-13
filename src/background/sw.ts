@@ -4,7 +4,10 @@ import type {
   RuntimeRequest,
 } from "../shared/messages.ts";
 import { loadSettings } from "../shared/settings.ts";
-import { DownloadFilenameRegistry } from "./download-filename.ts";
+import {
+  DownloadFilenameRegistry,
+  isOwnDownloadItem,
+} from "./download-filename.ts";
 import {
   clearOrphanedNativeRules,
   executeNativeFetch,
@@ -17,10 +20,16 @@ const APPLE_WEB_API_DOMAINS = [
   "play.music.apple.com",
 ];
 
+const ANCHOR_DOWNLOAD_WAIT_MS = 2500;
+const ANCHOR_CREATED_GC_MS = 60_000;
+
 let dnrInstalled = false;
 let offscreenCreating: Promise<void> | null = null;
 const downloadBlobUrls = new Map<number, string>();
 const downloadFilenames = new DownloadFilenameRegistry();
+const anchorCreatedIds = new Map<string, number>();
+const anchorCreatedGcTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const anchorWaiters = new Map<string, (downloadId: number) => void>();
 
 async function ensureAppleDnrRule(): Promise<void> {
   if (dnrInstalled) return;
@@ -242,12 +251,38 @@ chrome.runtime.onStartup.addListener(() => {
   void ensureAppleDnrRule();
 });
 
+chrome.downloads.onCreated.addListener((item) => {
+  if (!isOwnDownloadItem(item, chrome.runtime.id)) return;
+  if (!downloadFilenames.hasPendingUrl(item.url)) return;
+  downloadFilenames.bindDownloadId(item.url, item.id);
+  downloadBlobUrls.set(item.id, item.url);
+  const waiter = anchorWaiters.get(item.url);
+  if (waiter) {
+    anchorWaiters.delete(item.url);
+    waiter(item.id);
+  } else {
+    anchorCreatedIds.set(item.url, item.id);
+    const prevTimer = anchorCreatedGcTimers.get(item.url);
+    if (prevTimer !== undefined) clearTimeout(prevTimer);
+    anchorCreatedGcTimers.set(
+      item.url,
+      setTimeout(() => {
+        anchorCreatedIds.delete(item.url);
+        anchorCreatedGcTimers.delete(item.url);
+      }, ANCHOR_CREATED_GC_MS),
+    );
+  }
+});
+
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   const suggestion = downloadFilenames.resolveSuggestion(
     item,
     chrome.runtime.id,
   );
   if (!suggestion) return;
+  if (!downloadBlobUrls.has(item.id) && item.url) {
+    downloadBlobUrls.set(item.id, item.url);
+  }
   suggest(suggestion);
 });
 
@@ -331,6 +366,72 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) =>
     case "offscreen-job-update": {
       void relayJobUpdateToTabs(msg);
       return false;
+    }
+
+    case "offscreen-register-blob": {
+      downloadFilenames.registerPending(msg.blobUrl, msg.filename, "uniquify");
+      sendResponse({ ok: true });
+      return false;
+    }
+
+    case "offscreen-await-blob-download": {
+      void (async () => {
+        try {
+          const existingId = anchorCreatedIds.get(msg.blobUrl);
+          if (existingId !== undefined) {
+            anchorCreatedIds.delete(msg.blobUrl);
+            const gc = anchorCreatedGcTimers.get(msg.blobUrl);
+            if (gc !== undefined) {
+              clearTimeout(gc);
+              anchorCreatedGcTimers.delete(msg.blobUrl);
+            }
+            sendResponse({ ok: true, downloadId: existingId });
+            return;
+          }
+
+          const createdId = await new Promise<number | null>((resolve) => {
+            const onCreated = (downloadId: number) => {
+              clearTimeout(timer);
+              resolve(downloadId);
+            };
+            const timer = setTimeout(() => {
+              if (anchorWaiters.get(msg.blobUrl) === onCreated) {
+                anchorWaiters.delete(msg.blobUrl);
+              }
+              resolve(null);
+            }, ANCHOR_DOWNLOAD_WAIT_MS);
+            anchorWaiters.set(msg.blobUrl, onCreated);
+          });
+
+          if (createdId !== null) {
+            sendResponse({ ok: true, downloadId: createdId });
+            return;
+          }
+
+          // Fallback if anchor click was suppressed by browser policy.
+          downloadFilenames.registerPending(
+            msg.blobUrl,
+            msg.filename,
+            "uniquify",
+          );
+          const downloadId = await chrome.downloads.download({
+            url: msg.blobUrl,
+            filename: msg.filename,
+            conflictAction: "uniquify",
+            saveAs: false,
+          });
+          downloadFilenames.bindDownloadId(msg.blobUrl, downloadId);
+          downloadBlobUrls.set(downloadId, msg.blobUrl);
+          sendResponse({ ok: true, downloadId });
+        } catch (err) {
+          downloadFilenames.releaseUrl(msg.blobUrl);
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })();
+      return true;
     }
 
     case "offscreen-save-blob": {
