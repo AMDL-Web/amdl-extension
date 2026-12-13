@@ -12,10 +12,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const AMCORE_COMMIT = "0f71337c6366b2c869b68b5310ebb37edbd30047";
+const AMCORE_COMMIT = "94fa3fc3baa55141a2c61d610ca274c7e8a18d0c";
 const AMCORE_TARBALL_URL = `https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/${AMCORE_COMMIT}`;
 const AMCORE_TARBALL_SHA256 =
-  "fa5c17da6010c84ca43b428b9af2aca71b0e7fb34096adefee300359214446bd";
+  "41a3d104c06febdffbcf4ee627e116c7a05975dfa87c2c516b614f8ff2862c96";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkgLink = path.join(root, "node_modules", "amcore-hiro-ts");

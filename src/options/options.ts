@@ -1,4 +1,5 @@
 import type { DeviceProfileFile, StoreSessionFile } from "amcore-hiro-ts";
+import { serializeAccountExportBundle } from "../core/account-export.ts";
 import { formatDownloadPath } from "../core/naming.ts";
 import {
   DEFAULT_WISP_URL,
@@ -516,15 +517,11 @@ accountsListEl.addEventListener("click", (ev) => {
           return;
         }
         const acc = accounts.find((a) => a.id === id);
-        const payload = JSON.stringify(
-          {
-            username: acc?.username,
-            device: resp.device,
-            session: resp.session,
-          },
-          null,
-          2,
-        );
+        const payload = serializeAccountExportBundle({
+          username: acc?.username,
+          device: resp.device,
+          session: resp.session,
+        });
         const blob = new Blob([payload], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");

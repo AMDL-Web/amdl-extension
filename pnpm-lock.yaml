@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       amcore-hiro-ts:
-        specifier: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047
-        version: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047
+        specifier: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/94fa3fc3baa55141a2c61d610ca274c7e8a18d0c
+        version: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/94fa3fc3baa55141a2c61d610ca274c7e8a18d0c
     devDependencies:
       '@types/chrome':
         specifier: ^0.0.310
@@ -528,8 +528,8 @@ packages:
   '@vitest/utils@3.2.7':
     resolution: {integrity: sha512-x6BDOd7dyo3PFLY3I9/HJ25X/6OurhGXk2/B9gOZNPF7XDVjeBK4k01lQE5uvDpbuheErh91qYuE1E2OEjK3Rw==}
 
-  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047:
-    resolution: {tarball: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047}
+  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/94fa3fc3baa55141a2c61d610ca274c7e8a18d0c:
+    resolution: {tarball: https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/94fa3fc3baa55141a2c61d610ca274c7e8a18d0c}
     version: 0.1.0
 
   assertion-error@2.0.1:
@@ -1065,7 +1065,7 @@ snapshots:
       loupe: 3.2.1
       tinyrainbow: 2.0.0
 
-  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/0f71337c6366b2c869b68b5310ebb37edbd30047: {}
+  amcore-hiro-ts@https://codeload.github.com/SyngUp/amcore-hiro-ts/tar.gz/94fa3fc3baa55141a2c61d610ca274c7e8a18d0c: {}
 
   assertion-error@2.0.1: {}
 

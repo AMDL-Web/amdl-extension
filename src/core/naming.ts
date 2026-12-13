@@ -1,7 +1,10 @@
 import type { Song } from "./types.ts";
 
-const INVALID_PATH_CHARS_RE = /[\/\\<>:"|?*]/g;
+const INVALID_PATH_CHARS_RE = /[\x00-\x1f\x7f\/\\<>:"|?*]/g;
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const MAX_SEGMENT_BYTES = 240;
+const MAX_RELATIVE_PATH_CHARS = 180;
+const MIN_CLAMPED_SEGMENT_CHARS = 12;
 
 const utf8Encoder = new TextEncoder();
 
@@ -42,10 +45,72 @@ function trimToUtf8ByteLimit(s: string, limit: number): string {
 export function safeName(v: string): string {
   let s = v.replace(INVALID_PATH_CHARS_RE, "_");
   s = trimDotsAndSpace(s);
+  if (WINDOWS_RESERVED_NAME_RE.test(s)) {
+    s = `_${s}`;
+  }
   if (utf8Encoder.encode(s).length > MAX_SEGMENT_BYTES) {
     s = trimRightDotsAndSpace(trimToUtf8ByteLimit(s, MAX_SEGMENT_BYTES));
+    if (WINDOWS_RESERVED_NAME_RE.test(s)) {
+      s = `_${s}`;
+    }
   }
   return s === "" ? "_" : s;
+}
+
+function sliceByCodeUnits(s: string, maxCodeUnits: number): string {
+  if (maxCodeUnits <= 0) return "";
+  if (s.length <= maxCodeUnits) return s;
+  let out = "";
+  for (const ch of s) {
+    if (out.length + ch.length > maxCodeUnits) break;
+    out += ch;
+  }
+  return out;
+}
+
+function clampRelativePathSegments(segments: string[], maxChars: number): string[] {
+  const joinedLen = (arr: string[]) =>
+    arr.reduce((sum, seg) => sum + seg.length, 0) + Math.max(0, arr.length - 1);
+  if (joinedLen(segments) <= maxChars) return segments;
+
+  const out = [...segments];
+  const lastIdx = out.length - 1;
+  const last = out[lastIdx]!;
+  const hasM4a = last.toLowerCase().endsWith(".m4a");
+  const ext = hasM4a ? last.slice(-4) : "";
+  const stems = out.map((seg, i) => (i === lastIdx && hasM4a ? seg.slice(0, -4) : seg));
+
+  const currentTotal = () =>
+    stems.reduce((sum, s) => sum + s.length, 0) + ext.length + Math.max(0, stems.length - 1);
+
+  for (const floor of [MIN_CLAMPED_SEGMENT_CHARS, 1]) {
+    while (currentTotal() > maxChars) {
+      let longestIdx = -1;
+      let longestLen = floor;
+      for (let i = 0; i < stems.length; i++) {
+        if (stems[i]!.length > longestLen) {
+          longestLen = stems[i]!.length;
+          longestIdx = i;
+        }
+      }
+      if (longestIdx === -1) break;
+      const excess = currentTotal() - maxChars;
+      const target = Math.max(floor, longestLen - excess);
+      let trimmed = trimRightDotsAndSpace(sliceByCodeUnits(stems[longestIdx]!, target));
+      if (WINDOWS_RESERVED_NAME_RE.test(trimmed)) {
+        trimmed = `_${trimmed}`;
+      }
+      if (trimmed === "") trimmed = "_";
+      if (trimmed.length >= longestLen) {
+        // Fallback: force drop at least one code point to guarantee progress.
+        trimmed = trimRightDotsAndSpace(sliceByCodeUnits(stems[longestIdx]!, Math.max(1, longestLen - 1))) || "_";
+      }
+      stems[longestIdx] = trimmed;
+    }
+  }
+
+  stems[lastIdx] = `${stems[lastIdx]!}${ext}`;
+  return stems;
 }
 
 /**
@@ -173,7 +238,7 @@ export function formatDownloadPath(
   if (!last.toLowerCase().endsWith(".m4a")) {
     rendered[rendered.length - 1] = `${last}.m4a`;
   }
-  return rendered.join("/");
+  return clampRelativePathSegments(rendered, MAX_RELATIVE_PATH_CHARS).join("/");
 }
 
 /**

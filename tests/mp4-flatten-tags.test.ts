@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FASTSTART_FREE_PADDING_BYTES,
   eachBox,
+  findChild,
   readMP4Tags,
 } from "amcore-hiro-ts/mp4";
 import {
@@ -190,7 +191,7 @@ function makeSampleSong(): Song {
 }
 
 describe("amcore-hiro-ts AMDL-aligned progressive M4A mux & tagging", () => {
-  it("muxes decrypted fMP4 to canonical faststart ftyp -> moov -> free(16 KiB) -> mdat with full AMDL tags", () => {
+  it("muxes decrypted fMP4 to canonical faststart ftyp -> moov (with 16 KiB meta free padding) -> mdat with full AMDL tags", () => {
     const { raw } = buildSynthFmp4({
       codec: "mp4a",
       encrypted: true,
@@ -207,13 +208,15 @@ describe("amcore-hiro-ts AMDL-aligned progressive M4A mux & tagging", () => {
     expect(res.data.byteLength).toBeGreaterThan(FASTSTART_FREE_PADDING_BYTES);
 
     const topTypes: string[] = [];
-    let freeSize = 0;
     eachBox(res.data, 0, res.data.byteLength, (b) => {
       topTypes.push(b.type);
-      if (b.type === "free") freeSize = b.size;
     });
-    expect(topTypes).toEqual(["ftyp", "moov", "free", "mdat"]);
-    expect(freeSize).toBe(FASTSTART_FREE_PADDING_BYTES);
+    expect(topTypes).toEqual(["ftyp", "moov", "mdat"]);
+    const moov = findChild(res.data, 0, res.data.byteLength, "moov")!;
+    const udta = findChild(res.data, moov.dataStart, moov.end, "udta")!;
+    const meta = findChild(res.data, udta.dataStart, udta.end, "meta")!;
+    const metaFree = findChild(res.data, meta.dataStart + 4, meta.end, "free");
+    expect(metaFree?.size).toBe(FASTSTART_FREE_PADDING_BYTES);
 
     // Round-trip verify all AMDL tags via amcore-hiro-ts's MP4 tag reader
     const readBack = readMP4Tags(res.data);

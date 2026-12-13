@@ -301,4 +301,29 @@ describe("naming", () => {
       }),
     );
   });
+
+  it("sanitizes Windows reserved device names, ASCII control chars, and long relative paths", () => {
+    expect(safeName("CON")).toBe("_CON");
+    expect(safeName("aux.m4a")).toBe("_aux.m4a");
+    expect(safeName("COM1")).toBe("_COM1");
+    expect(safeName("lpt9.backup")).toBe("_lpt9.backup");
+    expect(safeName("Concert")).toBe("Concert");
+    expect(safeName("Hello\x00World\nTab\t\x1fEnd\x7f")).toBe("Hello_World_Tab__End_");
+
+    const veryLong = "A".repeat(120);
+    const emojiLong = "🎵".repeat(80);
+    const longPath = formatDownloadPath(DEFAULT_FILENAME_TEMPLATE, {
+      albumArtist: veryLong,
+      artist: veryLong,
+      album: veryLong,
+      title: emojiLong,
+      songNumber: 1,
+      trackNumber: 1,
+      discNumber: 1,
+    });
+    expect(longPath.endsWith(".m4a")).toBe(true);
+    expect(longPath.length).toBeLessThanOrEqual(180);
+    // Must not split UTF-16 surrogate pairs.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(longPath)).toBe(false);
+  });
 });
