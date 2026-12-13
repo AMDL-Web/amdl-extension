@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/AMDL-Web/amdl-extension/compare/v0.9.1...v0.9.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **downloads:** trigger non-saveAs blobs via offscreen anchor with SW filename upgrade ([#12](https://github.com/AMDL-Web/amdl-extension/issues/12)) ([6e48c94](https://github.com/AMDL-Web/amdl-extension/commit/6e48c9461e75b201ea8d4a161a05fd4ecf18ad90)), closes [#9](https://github.com/AMDL-Web/amdl-extension/issues/9)
+
 ## [0.9.1](https://github.com/AMDL-Web/amdl-extension/compare/v0.9.0...v0.9.1) (2026-12-13)
 
 
