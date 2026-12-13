@@ -4,6 +4,7 @@ import type {
   RuntimeRequest,
 } from "../shared/messages.ts";
 import { loadSettings } from "../shared/settings.ts";
+import { DownloadFilenameRegistry } from "./download-filename.ts";
 import {
   clearOrphanedNativeRules,
   executeNativeFetch,
@@ -19,6 +20,7 @@ const APPLE_WEB_API_DOMAINS = [
 let dnrInstalled = false;
 let offscreenCreating: Promise<void> | null = null;
 const downloadBlobUrls = new Map<number, string>();
+const downloadFilenames = new DownloadFilenameRegistry();
 
 async function ensureAppleDnrRule(): Promise<void> {
   if (dnrInstalled) return;
@@ -240,9 +242,19 @@ chrome.runtime.onStartup.addListener(() => {
   void ensureAppleDnrRule();
 });
 
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  const suggestion = downloadFilenames.resolveSuggestion(
+    item,
+    chrome.runtime.id,
+  );
+  if (!suggestion) return;
+  suggest(suggestion);
+});
+
 chrome.downloads.onChanged.addListener((delta) => {
   const state = delta.state?.current;
   if (state !== "complete" && state !== "interrupted") return;
+  downloadFilenames.releaseDownloadId(delta.id);
   const blobUrl = downloadBlobUrls.get(delta.id);
   if (blobUrl) {
     downloadBlobUrls.delete(delta.id);
@@ -323,6 +335,11 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) =>
 
     case "offscreen-save-blob": {
       void (async () => {
+        downloadFilenames.registerPending(
+          msg.blobUrl,
+          msg.filename,
+          "uniquify",
+        );
         try {
           const downloadId = await chrome.downloads.download({
             url: msg.blobUrl,
@@ -330,9 +347,11 @@ chrome.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) =>
             conflictAction: "uniquify",
             saveAs: msg.saveAs,
           });
+          downloadFilenames.bindDownloadId(msg.blobUrl, downloadId);
           downloadBlobUrls.set(downloadId, msg.blobUrl);
           sendResponse({ ok: true, downloadId });
         } catch (err) {
+          downloadFilenames.releaseUrl(msg.blobUrl);
           sendResponse({
             ok: false,
             error: err instanceof Error ? err.message : String(err),

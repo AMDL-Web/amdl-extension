@@ -21,6 +21,7 @@ import {
   type StateStore,
   type StoreSessionFile,
 } from "amcore-hiro-ts";
+import { normalizeImportedDeviceProfile } from "./account-export.ts";
 import {
   evaluateSubscriptionStatus,
   provisionAndLogin,
@@ -463,6 +464,9 @@ export class NativeAccountService implements NativeProvider {
     const wispHttp = this.createWispHttp();
 
     return (async (): Promise<LoginFlowState> => {
+      let hasImportedAccount = false;
+      let pendingDeviceSave: Promise<void> = Promise.resolve();
+      let reachedTwoFactor = false;
       try {
         await wispHttp.connect(normalizedWisp, true);
         if (controller.signal.aborted) {
@@ -474,6 +478,7 @@ export class NativeAccountService implements NativeProvider {
         let existingDevice: DeviceProfileFile | null = null;
         try {
           existingDevice = this.manager.exportAccount(email).device;
+          hasImportedAccount = true;
         } catch {
           existingDevice = await this.loadPendingDevice(email);
         }
@@ -493,7 +498,7 @@ export class NativeAccountService implements NativeProvider {
             twoFactorCode: args.twoFactorCode,
             signal: controller.signal,
             onDeviceReady: (provisioned) => {
-              void this.savePendingDevice(email, provisioned);
+              pendingDeviceSave = this.savePendingDevice(email, provisioned);
             },
             onStage: (stage) => {
               if (controller.signal.aborted) return;
@@ -507,6 +512,7 @@ export class NativeAccountService implements NativeProvider {
               if (controller.signal.aborted) {
                 return Promise.reject(new Error("Sign-in cancelled"));
               }
+              reachedTwoFactor = true;
               return new Promise<string>((resolve, reject) => {
                 pending.resolve2fa = resolve;
                 pending.reject2fa = reject;
@@ -525,6 +531,7 @@ export class NativeAccountService implements NativeProvider {
           },
         );
 
+        await pendingDeviceSave.catch(() => {});
         const country = storefrontCountry(session.storefront, "us");
         const imported = await this.manager.importAccount({
           device,
@@ -549,6 +556,16 @@ export class NativeAccountService implements NativeProvider {
           return idleState;
         }
         const msg = err instanceof Error ? err.message : String(err);
+        // Clear any unconfirmed provisional device if sign-in failed before 2FA
+        // or Apple explicitly rejected the device/clock state (AMD-Action::SM/RP
+        // or -29004), so retries re-provision cleanly instead of staying pinned.
+        if (
+          !hasImportedAccount &&
+          (!reachedTwoFactor || /AMD-Action::(?:SM|RP)|-29004/.test(msg))
+        ) {
+          await pendingDeviceSave.catch(() => {});
+          await this.clearPendingDevice(email);
+        }
         this.logger.warn("native sign-in failed", { error: msg });
         const errState: LoginFlowState = {
           status: "error",
@@ -587,8 +604,9 @@ export class NativeAccountService implements NativeProvider {
       input.region ||
       storefrontCountry(input.session.storefront || input.device.storefront, "us")
     ).toLowerCase();
+    const normalizedDevice = normalizeImportedDeviceProfile(input.device);
     const summary = await this.manager.importAccount({
-      device: input.device,
+      device: normalizedDevice,
       session: input.session,
       username: input.username,
       region: country,

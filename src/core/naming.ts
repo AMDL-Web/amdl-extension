@@ -1,7 +1,11 @@
 import type { Song } from "./types.ts";
 
-const INVALID_PATH_CHARS_RE = /[\/\\<>:"|?*]/g;
+const INVALID_PATH_CHARS_RE = /[\x00-\x1f\x7f\/\\<>:"|?*]/g;
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const MAX_SEGMENT_BYTES = 240;
+const MAX_RELATIVE_PATH_CHARS = 180;
+const MAX_DIR_PREFIX_CHARS = 110;
+const MIN_CLAMPED_SEGMENT_CHARS = 12;
 
 const utf8Encoder = new TextEncoder();
 
@@ -42,10 +46,89 @@ function trimToUtf8ByteLimit(s: string, limit: number): string {
 export function safeName(v: string): string {
   let s = v.replace(INVALID_PATH_CHARS_RE, "_");
   s = trimDotsAndSpace(s);
+  if (WINDOWS_RESERVED_NAME_RE.test(s)) {
+    s = `_${s}`;
+  }
   if (utf8Encoder.encode(s).length > MAX_SEGMENT_BYTES) {
     s = trimRightDotsAndSpace(trimToUtf8ByteLimit(s, MAX_SEGMENT_BYTES));
+    if (WINDOWS_RESERVED_NAME_RE.test(s)) {
+      s = `_${s}`;
+    }
   }
   return s === "" ? "_" : s;
+}
+
+function sliceByCodeUnits(s: string, maxCodeUnits: number): string {
+  if (maxCodeUnits <= 0) return "";
+  if (s.length <= maxCodeUnits) return s;
+  let out = "";
+  for (const ch of s) {
+    if (out.length + ch.length > maxCodeUnits) break;
+    out += ch;
+  }
+  return out;
+}
+
+function trimSegmentToLimit(seg: string, limit: number): string {
+  let trimmed = trimRightDotsAndSpace(sliceByCodeUnits(seg, limit));
+  if (WINDOWS_RESERVED_NAME_RE.test(trimmed)) {
+    trimmed = `_${trimmed}`;
+  }
+  return trimmed === "" ? "_" : trimmed;
+}
+
+function clampDirectorySegments(dirSegments: string[], maxDirChars: number): string[] {
+  const joinedLen = (arr: string[]) =>
+    arr.reduce((sum, seg) => sum + seg.length, 0) + Math.max(0, arr.length - 1);
+  if (dirSegments.length === 0 || joinedLen(dirSegments) <= maxDirChars) {
+    return dirSegments;
+  }
+
+  const dirs = [...dirSegments];
+  for (const floor of [MIN_CLAMPED_SEGMENT_CHARS, 1]) {
+    while (joinedLen(dirs) > maxDirChars) {
+      let longestIdx = -1;
+      let longestLen = floor;
+      for (let i = 0; i < dirs.length; i++) {
+        if (dirs[i]!.length > longestLen) {
+          longestLen = dirs[i]!.length;
+          longestIdx = i;
+        }
+      }
+      if (longestIdx === -1) break;
+      const excess = joinedLen(dirs) - maxDirChars;
+      const target = Math.max(floor, longestLen - excess);
+      let trimmed = trimSegmentToLimit(dirs[longestIdx]!, target);
+      if (trimmed.length >= longestLen) {
+        trimmed = trimSegmentToLimit(dirs[longestIdx]!, Math.max(1, longestLen - 1));
+      }
+      dirs[longestIdx] = trimmed;
+    }
+  }
+  return dirs;
+}
+
+function clampRelativePathSegments(segments: string[], maxChars: number): string[] {
+  const joinedLen = (arr: string[]) =>
+    arr.reduce((sum, seg) => sum + seg.length, 0) + Math.max(0, arr.length - 1);
+
+  // Clamp shared directory segments independently of track filename length so
+  // every track in the same album or playlist always lands in the same folder.
+  const rawDirs = segments.slice(0, -1);
+  const dirs = clampDirectorySegments(rawDirs, MAX_DIR_PREFIX_CHARS);
+  const last = segments[segments.length - 1]!;
+  const dirBudget = dirs.length > 0 ? joinedLen(dirs) + 1 : 0;
+
+  if (dirBudget + last.length <= maxChars) {
+    return [...dirs, last];
+  }
+
+  const hasM4a = last.toLowerCase().endsWith(".m4a");
+  const ext = hasM4a ? last.slice(-4) : "";
+  const stem = hasM4a ? last.slice(0, -4) : last;
+  const maxStemChars = Math.max(1, maxChars - dirBudget - ext.length);
+  const clampedStem = trimSegmentToLimit(stem, maxStemChars);
+  return [...dirs, `${clampedStem}${ext}`];
 }
 
 /**
@@ -173,7 +256,7 @@ export function formatDownloadPath(
   if (!last.toLowerCase().endsWith(".m4a")) {
     rendered[rendered.length - 1] = `${last}.m4a`;
   }
-  return rendered.join("/");
+  return clampRelativePathSegments(rendered, MAX_RELATIVE_PATH_CHARS).join("/");
 }
 
 /**

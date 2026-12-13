@@ -301,4 +301,61 @@ describe("naming", () => {
       }),
     );
   });
+
+  it("sanitizes Windows reserved device names, ASCII control chars, and long relative paths", () => {
+    expect(safeName("CON")).toBe("_CON");
+    expect(safeName("aux.m4a")).toBe("_aux.m4a");
+    expect(safeName("COM1")).toBe("_COM1");
+    expect(safeName("lpt9.backup")).toBe("_lpt9.backup");
+    expect(safeName("Concert")).toBe("Concert");
+    expect(safeName("Hello\x00World\nTab\t\x1fEnd\x7f")).toBe("Hello_World_Tab__End_");
+
+    const veryLong = "A".repeat(120);
+    const emojiLong = "🎵".repeat(80);
+    const longPath = formatDownloadPath(DEFAULT_FILENAME_TEMPLATE, {
+      albumArtist: veryLong,
+      artist: veryLong,
+      album: veryLong,
+      title: emojiLong,
+      songNumber: 1,
+      trackNumber: 1,
+      discNumber: 1,
+    });
+    expect(longPath.endsWith(".m4a")).toBe(true);
+    expect(longPath.length).toBeLessThanOrEqual(180);
+    // Must not split UTF-16 surrogate pairs.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(longPath)).toBe(false);
+
+    // Tracks in the same long-named playlist or album must land in the exact same directory
+    // regardless of individual track title length.
+    const longPlaylist = "My Super Long Collaborative Playlist Title ".repeat(3).trim();
+    const shortTrack = formatDownloadPath(DEFAULT_PLAYLIST_FILENAME_TEMPLATE, {
+      albumArtist: "Artist",
+      artist: "Artist",
+      album: "Album",
+      title: "Intro",
+      songNumber: 1,
+      trackNumber: 1,
+      discNumber: 1,
+      playlistName: longPlaylist,
+      playlistIndex: 1,
+    });
+    const longTrack = formatDownloadPath(DEFAULT_PLAYLIST_FILENAME_TEMPLATE, {
+      albumArtist: "Artist",
+      artist: "Artist",
+      album: "Album",
+      title: "A Very Long Song Title from the Live Acoustic Session (Remastered 2026 Deluxe Edition)",
+      songNumber: 2,
+      trackNumber: 2,
+      discNumber: 1,
+      playlistName: longPlaylist,
+      playlistIndex: 2,
+    });
+    const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+    expect(dirOf(shortTrack)).toBe(dirOf(longTrack));
+    expect(shortTrack.length).toBeLessThanOrEqual(180);
+    expect(longTrack.length).toBeLessThanOrEqual(180);
+    expect(shortTrack.endsWith(".m4a")).toBe(true);
+    expect(longTrack.endsWith(".m4a")).toBe(true);
+  });
 });
