@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/AMDL-Web/amdl-extension/compare/v0.9.0...v0.9.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **auth,downloads:** sync SP provisioning clock and preserve download filenames ([#10](https://github.com/AMDL-Web/amdl-extension/issues/10)) ([73b9ecb](https://github.com/AMDL-Web/amdl-extension/commit/73b9ecbbd06c0c98b523b26a0b6d88dc1d6d35a1))
+
 ## [0.9.0](https://github.com/AMDL-Web/amdl-extension/compare/v0.1.2...v0.9.0) (2026-12-11)
 
 
