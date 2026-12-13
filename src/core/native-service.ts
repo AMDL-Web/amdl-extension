@@ -21,6 +21,7 @@ import {
   type StateStore,
   type StoreSessionFile,
 } from "amcore-hiro-ts";
+import { normalizeImportedDeviceProfile } from "./account-export.ts";
 import {
   evaluateSubscriptionStatus,
   provisionAndLogin,
@@ -603,8 +604,9 @@ export class NativeAccountService implements NativeProvider {
       input.region ||
       storefrontCountry(input.session.storefront || input.device.storefront, "us")
     ).toLowerCase();
+    const normalizedDevice = normalizeImportedDeviceProfile(input.device);
     const summary = await this.manager.importAccount({
-      device: input.device,
+      device: normalizedDevice,
       session: input.session,
       username: input.username,
       region: country,

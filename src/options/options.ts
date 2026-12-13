@@ -1,5 +1,8 @@
 import type { DeviceProfileFile, StoreSessionFile } from "amcore-hiro-ts";
-import { serializeAccountExportBundle } from "../core/account-export.ts";
+import {
+  parseAccountImportJson,
+  serializeAccountExportBundle,
+} from "../core/account-export.ts";
 import { formatDownloadPath } from "../core/naming.ts";
 import {
   DEFAULT_WISP_URL,
@@ -549,7 +552,7 @@ importFilesEl.addEventListener("change", () => {
       let username: string | undefined;
 
       for (const file of files) {
-        const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+        const parsed = parseAccountImportJson(await file.text());
         if (parsed.device && parsed.session) {
           device = parsed.device as DeviceProfileFile;
           session = parsed.session as StoreSessionFile;

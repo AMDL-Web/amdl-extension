@@ -1,7 +1,11 @@
 import type { DeviceProfileFile, StoreSessionFile } from "amcore-hiro-ts";
 import { describe, expect, it } from "vitest";
 import { DownloadFilenameRegistry } from "../src/background/download-filename.ts";
-import { serializeAccountExportBundle } from "../src/core/account-export.ts";
+import {
+  normalizeImportedDeviceProfile,
+  parseAccountImportJson,
+  serializeAccountExportBundle,
+} from "../src/core/account-export.ts";
 
 describe("DownloadFilenameRegistry", () => {
   const ownExtId = "amdl-ext-id-123";
@@ -109,5 +113,39 @@ describe("serializeAccountExportBundle", () => {
       session: baseSession,
     });
     expect(rawLegacy).toContain('"profile": 18446744073709551615');
+
+    // Export -> import (full bundle) -> re-export must preserve exact uint64 max
+    // without rounding to 18446744073709552000.
+    const parsedBundle = parseAccountImportJson(rawHex) as {
+      username?: string;
+      device: DeviceProfileFile;
+      session: StoreSessionFile;
+    };
+    expect(parsedBundle.device.state.profile).toBe("0xffffffffffffffff");
+    const reExported = serializeAccountExportBundle(parsedBundle);
+    expect(reExported).toContain('"profile": 18446744073709551615');
+    expect(reExported).not.toContain("18446744073709552000");
+
+    // Standalone device.json import + plain JSON.parse fallback normalization
+    const standaloneDeviceJson = JSON.stringify(baseDevice, null, 2).replace(
+      '"0xffffffffffffffff"',
+      "18446744073709551615",
+    );
+    const parsedStandalone = parseAccountImportJson(
+      standaloneDeviceJson,
+    ) as unknown as DeviceProfileFile;
+    expect(parsedStandalone.state.profile).toBe("0xffffffffffffffff");
+
+    const plainParsed = JSON.parse(standaloneDeviceJson) as DeviceProfileFile;
+    expect(normalizeImportedDeviceProfile(plainParsed).state.profile).toBe(
+      "0xffffffffffffffff",
+    );
+    expect(
+      serializeAccountExportBundle({
+        username: "user@example.com",
+        device: plainParsed,
+        session: baseSession,
+      }),
+    ).toContain('"profile": 18446744073709551615');
   });
 });
