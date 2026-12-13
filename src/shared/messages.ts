@@ -176,6 +176,18 @@ export type RuntimeRequest =
   | { type: "sw-native-fetch"; payload: NativeFetchPayload }
   | { type: "offscreen-job-update"; job: JobSnapshot }
   | {
+      type: "offscreen-register-blob";
+      jobId: string;
+      blobUrl: string;
+      filename: string;
+    }
+  | {
+      type: "offscreen-await-blob-download";
+      jobId: string;
+      blobUrl: string;
+      filename: string;
+    }
+  | {
       type: "offscreen-save-blob";
       jobId: string;
       blobUrl: string;

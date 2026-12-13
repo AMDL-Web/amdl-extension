@@ -1,6 +1,9 @@
 import type { DeviceProfileFile, StoreSessionFile } from "amcore-hiro-ts";
 import { describe, expect, it } from "vitest";
-import { DownloadFilenameRegistry } from "../src/background/download-filename.ts";
+import {
+  DownloadFilenameRegistry,
+  isOwnDownloadItem,
+} from "../src/background/download-filename.ts";
 import {
   normalizeImportedDeviceProfile,
   parseAccountImportJson,
@@ -52,7 +55,44 @@ describe("DownloadFilenameRegistry", () => {
     ).toBeNull();
     expect(
       reg.resolveSuggestion(
-        { id: 2, url: blobUrl, byExtensionId: undefined },
+        { id: 2, url: "https://example.com/file.zip", byExtensionId: undefined },
+        ownExtId,
+      ),
+    ).toBeNull();
+    expect(
+      reg.resolveSuggestion(
+        {
+          id: 3,
+          url: "blob:chrome-extension://other-extension-id/9597fb6c-5673-4ef0-8a45-f110da62079f",
+          byExtensionId: undefined,
+        },
+        ownExtId,
+      ),
+    ).toBeNull();
+  });
+
+  it("matches own-origin offscreen <a download> blob URLs when byExtensionId is omitted", () => {
+    const reg = new DownloadFilenameRegistry();
+    reg.registerPending(blobUrl, filename, "uniquify");
+
+    expect(
+      isOwnDownloadItem({ id: 7, url: blobUrl, byExtensionId: undefined }, ownExtId),
+    ).toBe(true);
+    expect(
+      reg.resolveSuggestion(
+        { id: 7, url: blobUrl, byExtensionId: undefined },
+        ownExtId,
+      ),
+    ).toEqual({ filename, conflictAction: "uniquify" });
+
+    // Unregistered own-origin blob URLs (e.g. options.html account export) must not be touched.
+    expect(
+      reg.resolveSuggestion(
+        {
+          id: 8,
+          url: `blob:chrome-extension://${ownExtId}/unregistered-export-uuid`,
+          byExtensionId: undefined,
+        },
         ownExtId,
       ),
     ).toBeNull();
